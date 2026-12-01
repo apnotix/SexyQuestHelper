@@ -22,7 +22,7 @@ function SexyQuestHelper_ToggleMinimapButton()
     if not (icon and s) then return end
     s.hide = not s.hide
     if s.hide then icon:Hide("SexyQuestHelper") else icon:Show("SexyQuestHelper") end
-    print("|cffe8c26a[SQH]|r " .. (DE and (s.hide and "Minimap-Knopf ausgeblendet" or "Minimap-Knopf eingeblendet")
+    print("|cffe8c26aSexyQuestHelper|r " .. (DE and (s.hide and "Minimap-Knopf ausgeblendet" or "Minimap-Knopf eingeblendet")
         or (s.hide and "minimap button hidden" or "minimap button shown")))
 end
 

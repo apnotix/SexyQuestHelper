@@ -29,10 +29,11 @@ local DEFAULTS = {
 	nearRadius = 60,           -- Reichweite in Yards um eine Zielstelle
 	nearSound = false,         -- Ton, wenn eine Quest neu in Reichweite kommt
 	nearGlow = true,           -- kurzes Aufleuchten der Zeile, wenn eine Quest neu in Reichweite kommt
-	nearSoundKey = "IG_QUEST_LIST_OPEN", -- welcher Ton: Name in SOUNDKIT oder "lsm:Name" (LibSharedMedia)
+	nearSoundKey = "kit:IG_QUEST_LIST_OPEN", -- welcher Ton: "kit:NAME" (Spielsound) oder "lsm:Name" (LibSharedMedia), siehe SexyEditMode/Sounds.lua
 	nearSoundChannel = "Master",         -- Tonkanal: bestimmt die Lautstärke ("Master", "SFX", "Dialog", "Ambience")
 	nearHold = 3,              -- Minuten, die eine Quest ohne festen Ort nach einem Fortschritt gelistet bleibt
 	nearMates = true,          -- "Quests in der Nähe": Stand der Gruppenmitglieder unter den Zielen zeigen
+	nearHideDone = true,       -- "Quests in der Nähe": erledigte Ziele ausblenden (aus: grau und durchgestrichen)
 	nearMaxHeight = 400,       -- größte Höhe der Liste (Pixel); darüber wird mit dem Mausrad gescrollt
 	minMain = false,           -- Gruppenabgleich eingeklappt (kleine Ansicht)
 	minHelp = false,           -- Mitspielern helfen eingeklappt
@@ -592,7 +593,7 @@ local function HideQuest(id)
 	GameTooltip:Hide()
 	SexyQuestHelperDB.nearHidden = SexyQuestHelperDB.nearHidden or {}
 	SexyQuestHelperDB.nearHidden[id] = QuestName(id)
-	print("|cffe8c26a[SQH]|r " .. T("ausgeblendet: ", "hidden: ") .. QuestName(id) .. " |cff9b9180("
+	print("|cffe8c26aSexyQuestHelper|r " .. T("ausgeblendet: ", "hidden: ") .. QuestName(id) .. " |cff9b9180("
 		.. T("wieder einblenden im Edit Mode oder mit /sqh hidden", "show again in Edit Mode or with /sqh hidden") .. ")|r")
 	Refresh()
 	RefreshHiddenDialog()
@@ -902,7 +903,7 @@ end
 
 local function ShareQuest(id)
 	if InCombat() then
-		print("|cffe8c26a[SQH]|r " .. T("Im Kampf kann nicht geteilt werden.", "Cannot share while in combat."))
+		print("|cffe8c26aSexyQuestHelper|r " .. T("Im Kampf kann nicht geteilt werden.", "Cannot share while in combat."))
 		return
 	end
 	local index = QuestLogIndex(id)
@@ -913,14 +914,14 @@ local function ShareQuest(id)
 		SelectQuestLogEntry(index)
 	end
 	if not (C_QuestLog and C_QuestLog.IsPushableQuest) and GetQuestLogPushable and not GetQuestLogPushable() then
-		print("|cffe8c26a[SQH]|r " .. T("Diese Quest kann nicht geteilt werden.", "This quest cannot be shared."))
+		print("|cffe8c26aSexyQuestHelper|r " .. T("Diese Quest kann nicht geteilt werden.", "This quest cannot be shared."))
 		return
 	end
 	local ok, err = pcall(QuestLogPushQuest)
 	lastShare = { id = id, t = GetTime() }
 	-- Erfolg bleibt still (die Quest erscheint beim Mitglied); nur ein Fehler wird gemeldet
 	if not ok then
-		print("|cffe8c26a[SQH]|r " .. tostring(err))
+		print("|cffe8c26aSexyQuestHelper|r " .. tostring(err))
 	end
 end
 
@@ -956,24 +957,51 @@ end
 local function OpenQuest(id)
 	if IsShiftKeyDown() then
 		if not ChatEdit_InsertLink(QuestLink(id)) then
-			print("|cffe8c26a[SQH]|r " .. QuestLink(id))
+			print("|cffe8c26aSexyQuestHelper|r " .. QuestLink(id))
 		end
 		return
 	end
-	if not myIds[id] then
-		print("|cffe8c26a[SQH]|r " .. QuestLink(id) .. " - " .. T("nicht in deinem Questlog.", "not in your quest log."))
+	-- Im ganzen Questlog nachsehen, nicht nur unter den Quests des Gebiets (myIds): "Quests in der Nähe" zeigt auch Quests, deren
+	-- Ziele hier liegen, die im Questlog aber unter einem anderen Gebiet stehen
+	if not myIds[id] and not QuestLogIndex(id) then
+		print("|cffe8c26aSexyQuestHelper|r " .. QuestLink(id) .. " - " .. T("nicht in deinem Questlog.", "not in your quest log."))
 		return
 	end
 	if QuestMapFrame_OpenToQuestDetails then -- Retail-Stil
 		pcall(QuestMapFrame_OpenToQuestDetails, id)
 		return
 	end
-	local index = QuestLogIndex(id)
-	if index then -- Classic-Stil
-		if QuestLog_SetSelection then pcall(QuestLog_SetSelection, index)
-		elseif SelectQuestLogEntry then pcall(SelectQuestLogEntry, index) end
-		if QuestLogFrame then ShowUIPanel(QuestLogFrame) elseif ToggleQuestLog then ToggleQuestLog() end
+	if not QuestLogIndex(id) then return end
+	-- Classic-Stil: erst das Questlog öffnen, dann auswählen. Beim Öffnen setzt das Questlog seine Auswahl selbst (darum blieben
+	-- die Details leer, solange vorher ausgewählt wurde); einmal sofort und einmal ein Bild später auswählen. Die Liste wird so
+	-- gescrollt, dass die Quest sichtbar ist.
+	local function Select()
+		local index = QuestLogIndex(id)
+		if not index then return end
+		if SelectQuestLogEntry then pcall(SelectQuestLogEntry, index) end
+		if QuestLog_SetSelection then pcall(QuestLog_SetSelection, index) end
+		local scroll = _G.QuestLogListScrollFrame
+		local shown = tonumber(_G.QUESTS_DISPLAYED) or 0
+		if scroll and shown > 0 and FauxScrollFrame_GetOffset and FauxScrollFrame_SetOffset then
+			local offset = FauxScrollFrame_GetOffset(scroll) or 0
+			if index <= offset or index > offset + shown then
+				local target = math.max(0, index - math.floor(shown / 2))
+				local rowH = tonumber(_G.QUESTLOG_QUEST_HEIGHT) or 16
+				pcall(FauxScrollFrame_SetOffset, scroll, target)
+				local bar = scroll.ScrollBar or _G.QuestLogListScrollFrameScrollBar
+				if bar and bar.SetValue then pcall(bar.SetValue, bar, target * rowH) end
+			end
+		end
+		if QuestLog_Update then pcall(QuestLog_Update) end
+		if QuestLog_UpdateQuestDetails then pcall(QuestLog_UpdateQuestDetails) end
 	end
+	if QuestLogFrame then
+		if not QuestLogFrame:IsShown() then ShowUIPanel(QuestLogFrame) end
+	elseif ToggleQuestLog then
+		ToggleQuestLog()
+	end
+	Select()
+	C_Timer.After(0, Select)
 end
 
 -- Vergleicht zwei Versionen "a.b.c": -1, 0 oder 1
@@ -1075,15 +1103,16 @@ local function ColoredName(name)
 	return ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, name)
 end
 
--- Schriften: Marcellus fuer den Titel, Inter fuer Text (beide SIL OFL, Lizenzen in
+-- Schriften: Morpheus (Spielschrift) fuer den Titel, Inter fuer Text (SIL OFL, Lizenz in
 -- media/fonts). Fehlt eine Datei oder braucht die Clientsprache andere Zeichen
 -- (Kyrillisch, Asiatisch), gilt die Spielschrift. SetFont meldet false, wenn die
--- Datei nicht geladen werden kann.
+-- Datei nicht geladen werden kann. file: Name in media/fonts oder ein ganzer Pfad.
 local probe = CreateFont("SexyQuestHelperFontProbe")
+local TITLE_FONT_FILE = "Fonts\\MORPHEUS.TTF"
 local function LoadFont(file)
 	local loc = GetLocale()
 	if loc == "ruRU" or loc == "koKR" or loc == "zhCN" or loc == "zhTW" then return STANDARD_TEXT_FONT end
-	local path = "Interface\\AddOns\\SexyQuestHelper\\media\\fonts\\" .. file
+	local path = file:find("[/\\]") and file or ("Interface\\AddOns\\SexyQuestHelper\\media\\fonts\\" .. file)
 	if probe:SetFont(path, 12, "") == false then return STANDARD_TEXT_FONT end
 	return path
 end
@@ -1095,7 +1124,7 @@ local function MakeFont(name, file, size, r, g, b)
 	f:SetShadowColor(0, 0, 0, 1)
 	f:SetShadowOffset(1, -1)
 end
-MakeFont("SexyQuestHelperTitle", "Marcellus-Regular.ttf", 14, 0.91, 0.76, 0.42)
+MakeFont("SexyQuestHelperTitle", TITLE_FONT_FILE, 14, 0.91, 0.76, 0.42)
 MakeFont("SexyQuestHelperText", "Inter.ttf", 13, 0.95, 0.92, 0.86)
 MakeFont("SexyQuestHelperSmall", "Inter.ttf", 11, 0.95, 0.92, 0.86)
 
@@ -1555,7 +1584,11 @@ function MV.ShowSummary(f, text, value, frac)
 	sum.value:SetText(value or "")
 	sum.barBg:SetShown(frac ~= nil)
 	sum.bar:SetShown(frac ~= nil)
-	if frac then sum.bar:SetWidth(math.max(1, (WIDTH - 24) * math.min(1, math.max(0, frac)))) end
+	if frac then
+		sum.bar:SetWidth(math.max(1, (WIDTH - 24) * math.min(1, math.max(0, frac))))
+		-- Balkentextur des gemeinsamen Stils (SexyEditMode), sonst einfarbig
+		if SEM.PaintBar then SEM:PaintBar(sum.bar, 0.78, 0.64, 0.29, 1, "SexyQuestHelper") end
+	end
 	sum:Show()
 	return MV.SUM_H
 end
@@ -1698,16 +1731,19 @@ local function CreateUI()
 		settings = {
 			-- Gruppe 1: was die Vorschau verändert; Gruppe 2: Verhalten; Gruppe 3: Erscheinen
 			{ type = "header", name = T("Darstellung", "Look"), id = "look" },
+			MV.StyleRow(1), MV.StyleRow(2),
+			MV.Div("content"),
 			{ type = "check", name = T("Kopfzeile ausblenden", "Hide header"),
 				get = function() return cfg.hideHeaderMain end,
 				set = function(v) cfg.hideHeaderMain = v and true or false; Refresh() end },
 			{ type = "check", name = T("Gebiet im Titel ausblenden", "Hide the zone in the title"),
 				get = function() return cfg.hideZone end,
 				set = function(v) cfg.hideZone = v and true or false; Refresh() end },
-			MV.Spec("width"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("opacity"), MV.Spec("showShare"), MV.Spec("showPills"),
-			MV.Spec("fontDelta"), MV.Spec("bandH"), MV.Spec("bgColor"), MV.Spec("borderColor"), MV.Spec("showAvatar"), MV.Spec("avatarSize"),
-			MV.Spec("showStatus"), MV.Spec("showDividers"), MV.Spec("showButtons"),
-			{ type = "header", name = T("Verhalten", "Behavior"), id = "behavior" },
+			MV.Spec("showButtons"), MV.Spec("showShare"), MV.Spec("showPills"), MV.Spec("showAvatar"), MV.Spec("showStatus"), MV.Spec("showDividers"),
+			MV.Div("size"), MV.Spec("width"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("bandH"), MV.Spec("avatarSize"),
+			MV.Div("font"), MV.Spec("fontDelta"),
+			MV.Div("colors"), MV.Spec("opacity"), MV.Spec("bgColor"), MV.Spec("borderColor"),
+			{ type = "header", name = T("Verhalten", "Behavior"), id = "behavior", behavior = true },
 			MV.CombatSpec("minMain"),
 			MV.InstanceSpec("minMain"),
 			{ type = "check", behavior = true, name = T("Fenster \"Mitspielern helfen\" einschalten", "Turn on the \"Help your group\" window"),
@@ -1718,7 +1754,7 @@ local function CreateUI()
 				set = function(v) cfg.autoShare = v and true or false end },
 			{ type = "link", name = T("Mitspielern helfen", "Help your group"), frame = function() return helpUI end },
 			{ type = "link", name = T("Quests in der Nähe", "Quests nearby"), frame = function() return nearUI end },
-			{ type = "header", name = T("Erscheinen", "Appearing"), id = "appear" },
+			{ type = "header", name = T("Erscheinen", "Appearing"), id = "appear" , behavior = true },
 			{ type = "slider", behavior = true, name = T("Verzögerung bis zum Erscheinen", "Delay before appearing"),
 				min = 1, max = 10, step = 1,
 				get = function() return cfg.settleDelay end,
@@ -2150,7 +2186,10 @@ local function RenderGoals(row, goals, top, strike)
 			g.barBg:SetShown(bars)
 			g.bar:SetShown(bars)
 			g.bar:SetWidth(math.max(1, (WIDTH - 24 - GOAL_TEXT_X - 8) * (goal.frac or 0)))
-			if goal.done then g.bar:SetColorTexture(0.30, 0.76, 0.42, 1) else g.bar:SetColorTexture(0.94, 0.75, 0.29, 1) end
+			-- Balkentextur des gemeinsamen Stils (SexyEditMode), sonst einfarbig
+			local br, bg, bb = 0.94, 0.75, 0.29
+			if goal.done then br, bg, bb = 0.30, 0.76, 0.42 end
+			if SEM.PaintBar then SEM:PaintBar(g.bar, br, bg, bb, 1, "SexyQuestHelper") else g.bar:SetColorTexture(br, bg, bb, 1) end
 		else
 			HidePill(g.pill)
 			g.barBg:Hide()
@@ -2217,7 +2256,7 @@ end
 -- Quest aus dem Fenster "Mitspielern helfen" öffnen: im eigenen Questlog wie gewohnt, sonst (meist schon
 -- abgegeben) als angeheftetes Quest-Fenster, so wie beim Klick auf einen Quest-Link im Chat
 local function OpenHelpQuest(id)
-	if IsShiftKeyDown() or myIds[id] then
+	if IsShiftKeyDown() or myIds[id] or QuestLogIndex(id) then
 		OpenQuest(id)
 		return
 	end
@@ -2295,7 +2334,7 @@ local function GetHelpRow(i)
 			local unit = unitByName[name]
 			if not unit then return end
 			if InCombatLockdown() then
-				print("|cffe8c26a[SQH]|r " .. T("Im Kampf nicht möglich.", "Not possible in combat."))
+				print("|cffe8c26aSexyQuestHelper|r " .. T("Im Kampf nicht möglich.", "Not possible in combat."))
 			else
 				pcall(TargetUnit, unit)
 			end
@@ -2478,13 +2517,18 @@ local function CreateHelpUI()
 		db = db,
 		settings = {
 			{ type = "header", name = T("Darstellung", "Look"), id = "look" },
+			MV.StyleRow(1), MV.StyleRow(2),
+			MV.Div("content"),
 			{ type = "check", name = T("Kopfzeile ausblenden", "Hide header"),
 				get = function() return cfg.hideHeaderHelp end,
 				set = function(v) cfg.hideHeaderHelp = v and true or false; RefreshHelp() end },
-			MV.Spec("width"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("opacity"), MV.Spec("showBars"), MV.Spec("barH"),
-			MV.Spec("fontDelta"), MV.Spec("bandH"), MV.Spec("bgColor"), MV.Spec("borderColor"), MV.Spec("showAvatar"), MV.Spec("avatarSize"),
-			MV.Spec("showStatus"), MV.Spec("showAccent"), MV.Spec("accentW"), MV.Spec("showChecks"), MV.Spec("showCounts"), MV.Spec("showButtons"),
-			{ type = "header", name = T("Verhalten", "Behavior"), id = "help" },
+			MV.Spec("showButtons"), MV.Spec("showAvatar"), MV.Spec("showStatus"), MV.Spec("showAccent"), MV.Spec("showChecks"), MV.Spec("showCounts"),
+			MV.Spec("showBars"),
+			MV.Div("size"), MV.Spec("width"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("bandH"), MV.Spec("avatarSize"), MV.Spec("accentW"),
+			MV.Spec("barH"),
+			MV.Div("font"), MV.Spec("fontDelta"),
+			MV.Div("colors"), MV.Spec("opacity"), MV.Spec("bgColor"), MV.Spec("borderColor"),
+			{ type = "header", name = T("Verhalten", "Behavior"), id = "help", behavior = true },
 			MV.CombatSpec("minHelp"),
 			MV.InstanceSpec("minHelp"),
 			{ type = "check", behavior = true, name = T("Fenster einschalten (öffnet sich von selbst)", "Turn the window on (opens by itself)"),
@@ -2572,6 +2616,42 @@ end
 
 local NEAR_ROW_H = 26   -- Kopfzeile einer Quest
 
+-- Gemeinsamer Stil von SexyEditMode (Haken "Gemeinsamen Stil nutzen"): MV.shared überdeckt dann in cfg die Werte opacity, bgColor,
+-- und borderColor (siehe PLAYER_LOGIN), MV.style liefert Schriftarten, Titelgröße und Fensterrahmen. Die Schriftgröße des Inhalts
+-- (fontDelta) bleibt die eigene. Die eigenen Werte bleiben gespeichert.
+MV.STYLE_KEYS = { opacity = true, bgColor = true, borderColor = true }
+MV.BACKDROP = {
+	bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+	edgeSize = 12,
+	insets = { left = 3, right = 3, top = 3, bottom = 3 },
+}
+function MV.UpdateShared()
+	local s = SEM.StyleOn and SEM:StyleOn("SexyQuestHelper") and SEM:GetStyle() or nil
+	MV.style = s
+	MV.shared = s and {
+		opacity = s.opacity,
+		bgColor = { r = s.bg[1], g = s.bg[2], b = s.bg[3] },
+		borderColor = { r = s.borderColor[1], g = s.borderColor[2], b = s.borderColor[3] },
+	} or nil
+end
+
+-- Abschnitte der Darstellung, wie in allen Sexy-Addons: Inhalt, Größe und Abstände, Schrift, Farben und Hintergrund
+MV.DIVS = {
+	content = { "Inhalt", "Content" }, size = { "Größe und Abstände", "Size and spacing" },
+	font = { "Schrift", "Font" }, colors = { "Farben und Hintergrund", "Colors and background" },
+}
+function MV.Div(kind)
+	local d = MV.DIVS[kind]
+	return { type = "divider", name = T(d[1], d[2]) }
+end
+
+-- Zeile aus SEM:StyleSpecs (Haken und Knopf zur Stil-Seite); fehlt sie, eine Zeile ohne Art (wird übersprungen)
+function MV.StyleRow(i)
+	local list = SEM.StyleSpecs and SEM:StyleSpecs("SexyQuestHelper")
+	return list and list[i] or { type = "none" }
+end
+
 -- Größen und Aussehen nach den Einstellungen (Breite, Zeilenhöhe, Kartenabstand, Deckkraft); wirkt auf alle drei Fenster
 function MV.ApplySizes()
 	WIDTH = cfg.width
@@ -2584,15 +2664,20 @@ function MV.ApplySizes()
 	MV.MINI_W = WIDTH
 	BAND_H = cfg.bandH
 	-- Schriftgrößen (die drei Schriftobjekte gelten für alle Texte der Fenster)
-	local d = cfg.fontDelta or 0
-	if SexyQuestHelperTitle then SexyQuestHelperTitle:SetFont(LoadFont("Marcellus-Regular.ttf"), 14 + d, "") end
-	if SexyQuestHelperText then SexyQuestHelperText:SetFont(LoadFont("Inter.ttf"), 13 + d, "") end
-	if SexyQuestHelperSmall then SexyQuestHelperSmall:SetFont(LoadFont("Inter.ttf"), 11 + d, "") end
+	local d, st = cfg.fontDelta or 0, MV.style
+	local titleFont = st and st.titleFont or LoadFont(TITLE_FONT_FILE)
+	local textFont = st and st.textFont or LoadFont("Inter.ttf")
+	local td = st and (st.titleDelta or 0) or d   -- Überschriften: eigener Unterschied im gemeinsamen Stil
+	if SexyQuestHelperTitle then SexyQuestHelperTitle:SetFont(titleFont, 14 + td, "") end
+	if SexyQuestHelperText then SexyQuestHelperText:SetFont(textFont, 13 + d, "") end
+	if SexyQuestHelperSmall then SexyQuestHelperSmall:SetFont(textFont, 11 + d, "") end
 	for _, f in ipairs({ ui, helpUI, nearUI }) do
 		if f then
 			f:SetWidth(WIDTH)
+			-- Fensterrahmen: gemeinsamer Stil oder Tooltip-Rand (SetBackdrop setzt die Farben zurück, darum zuerst)
+			f:SetBackdrop(st and st.backdrop or MV.BACKDROP)
 			f:SetBackdropColor(cfg.bgColor.r, cfg.bgColor.g, cfg.bgColor.b, cfg.opacity)
-			f:SetBackdropBorderColor(cfg.borderColor.r, cfg.borderColor.g, cfg.borderColor.b, 1)
+			f:SetBackdropBorderColor(cfg.borderColor.r, cfg.borderColor.g, cfg.borderColor.b, st and st.borderColor[4] or 1)
 			if f.band then
 				f.band:SetHeight(BAND_H - 3)
 				f.band:SetColorTexture(0.15, 0.12, 0.07, cfg.opacity)
@@ -2651,8 +2736,15 @@ MV.NEW = {
 	glowColor = { "color", "Farbe des Aufleuchtens", "Color of the glow", },
 }
 
--- Einstellungszeile zu einem Aussehen-Wert (key: width, rowH, cardGap, opacity, showShare, showPills, showBars, barH und MV.NEW)
+-- Einstellungszeile zu einem Aussehen-Wert; Schrift, Farben und Deckkraft entfallen, solange der gemeinsame Stil gilt
 function MV.Spec(key)
+	local spec = MV.SpecRaw(key)
+	if spec and MV.STYLE_KEYS[key] and SEM.StyleHidden then spec.hidden = SEM:StyleHidden("SexyQuestHelper") end
+	return spec
+end
+
+-- Einstellungszeile zu einem Aussehen-Wert (key: width, rowH, cardGap, opacity, showShare, showPills, showBars, barH und MV.NEW)
+function MV.SpecRaw(key)
 	local function Apply()
 		MV.ApplySizes()
 		Refresh()
@@ -2888,6 +2980,47 @@ end
 -- (Droppquellen aus QuestieDB, nur solche mit Spawns hier). Ohne QuestieDB leer.
 _G.SexyQuestHelperAPI = _G.SexyQuestHelperAPI or {}
 -- Zustand für die Vorschau im Einstellungsfenster (Samples.lua zeichnet eigene Fenster damit)
+-- Reihenfolge nach Entfernung mit Haftung (für "Quests in der Nähe" und die Quest-Aktionen): ausgehend von der bisherigen
+-- Reihenfolge prev rückt ein Eintrag erst vor seinen Vordermann, wenn er mindestens STICKY Meter näher ist; Einträge ohne
+-- Entfernung (nil/false) rücken nach hinten. Neue Einträge kommen an ihre Stelle nach Entfernung. ids: Schlüssel,
+-- dist[key] = Entfernung. Liefert eine neue Liste.
+local STICKY_YARDS = 40
+function SexyQuestHelperAPI.StickyOrder(ids, dist, prev)
+	local present, out = {}, {}
+	for _, id in ipairs(ids) do present[id] = true end
+	for _, id in ipairs(prev or {}) do
+		if present[id] then
+			out[#out + 1] = id
+			present[id] = false
+		end
+	end
+	for _, id in ipairs(ids) do
+		if present[id] then
+			local d, pos = dist[id], #out + 1
+			if d then
+				for i, other in ipairs(out) do
+					local od = dist[other]
+					if not od or od > d then pos = i break end
+				end
+			end
+			table.insert(out, pos, id)
+		end
+	end
+	-- benachbarte tauschen, solange der hintere deutlich näher ist (endet: jeder Tausch bringt Näheres nach vorn)
+	local changed, guard = true, 0
+	while changed and guard < 100 do
+		changed, guard = false, guard + 1
+		for i = 1, #out - 1 do
+			local a, b = dist[out[i]], dist[out[i + 1]]
+			if b and (not a or a - b > STICKY_YARDS) then
+				out[i], out[i + 1] = out[i + 1], out[i]
+				changed = true
+			end
+		end
+	end
+	return out
+end
+
 function SexyQuestHelperAPI.Sample()
 	return { cfg = cfg, WIDTH = WIDTH, T = T }
 end
@@ -3122,10 +3255,19 @@ local function ComputeNear()
 		end
 	end
 
-	table.sort(list, function(a, b)
-		if a.held ~= b.held then return not a.held end   -- Quests in Reichweite zuerst
-		return (a.dist or 1e9) < (b.dist or 1e9)
-	end)
+	-- Nach Entfernung, aber klebrig (SexyQuestHelperAPI.StickyOrder): liegen Questgebiete übereinander, schwanken die Entfernungen
+	-- beim Laufen um wenige Meter, und die Quests tauschten ständig die Plätze. Gehaltene Quests (ohne Ort) zählen als "ohne
+	-- Entfernung" und stehen damit hinten.
+	local ids, dist, byId = {}, {}, {}
+	for _, e in ipairs(list) do
+		ids[#ids + 1] = e.id
+		dist[e.id] = (not e.held) and e.dist or nil
+		byId[e.id] = e
+	end
+	local order = SexyQuestHelperAPI.StickyOrder(ids, dist, MV.nearOrder)
+	MV.nearOrder = order
+	list = {}
+	for i, id in ipairs(order) do list[i] = byId[id] end
 	return list
 end
 
@@ -3393,8 +3535,6 @@ local function DebugNear()
 	if count == 0 then say("No quests of your zone in the log (myIds empty).") end
 end
 
--- Töne für "Quest in Reichweite": Spielsounds (SOUNDKIT) und, wenn ein anderes Addon LibSharedMedia lädt, dessen Töne.
--- Die Lautstärke eines einzelnen Tons lässt sich in WoW nicht setzen; sie folgt dem gewählten Tonkanal.
 -- Niedrige Ansicht von "Quests in der Nähe" (volle Breite): je Quest eine Zeile mit Name und einer Zahl (Stand aller Ziele zusammen,
 -- sonst Prozent). Liefert die Höhe der Liste.
 MV.MINI_W = WIDTH
@@ -3428,11 +3568,39 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 	local list = custom or {}
 	for _, e in ipairs(custom and {} or entries) do
 		local goals = GoalList(e.id, e.objs, e.goals)
+		-- Stand der Gruppenmitglieder wie in der großen Ansicht: je Ziel in dessen Zeile, der Stand zur ganzen Quest (abgegeben,
+		-- alles erledigt, ohne Addon) in der ersten Zeile der Quest
+		local perGoal, questMates = {}, nil
+		if cfg.nearMates and e.id then
+			if testMode then
+				perGoal, questMates = e.testMates or {}, e.testQuestMates
+			else
+				perGoal, questMates = NearMates(e.id, goals)
+			end
+		end
+		local function WithQuestMates(m)
+			if not (questMates and #questMates > 0) then return m end
+			local all = {}
+			for _, x in ipairs(questMates) do all[#all + 1] = x end
+			for _, x in ipairs(m or {}) do all[#all + 1] = x end
+			return all
+		end
 		if #goals == 0 then
+			e.mates = WithQuestMates(nil)
 			list[#list + 1] = e
 		else
-			for _, g in ipairs(goals) do
-				list[#list + 1] = { id = e.id, goal = true, name = g.name, count = g.count or "", done = g.done, itemIcon = g.itemIcon }
+			local shown = 0
+			for j, g in ipairs(goals) do
+				if not (cfg.nearHideDone and g.done) then
+					local mates = shown == 0 and WithQuestMates(perGoal[j]) or perGoal[j]
+					list[#list + 1] = { id = e.id, goal = true, name = g.name, count = g.count or "", done = g.done, itemIcon = g.itemIcon, mates = mates }
+					shown = shown + 1
+				end
+			end
+			-- alle Ziele erledigt und ausgeblendet: die Quest bleibt als eine Zeile stehen
+			if shown == 0 then
+				e.mates = WithQuestMates(nil)
+				list[#list + 1] = e
 			end
 		end
 	end
@@ -3451,10 +3619,15 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			row.iconEdge:SetVertexColor(1, 1, 1, 0.5)
 			row.iconEdge:SetPoint("TOPLEFT", row.icon, "TOPLEFT", -1, 1)
 			row.iconEdge:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 1, -1)
+			row.chips = {}   -- Stand der Gruppenmitglieder (siehe LayoutChips), rechts vor der Zahl
 			row.strike = row:CreateTexture(nil, "OVERLAY")   -- Durchstreichen erledigter Ziele
 			row.strike:SetHeight(1)
+			-- Zahl als Etikett wie in der großen Ansicht: Fläche im Ton (erledigt grün, offen bernstein), Text mittig darauf
+			row.numBg = row:CreateTexture(nil, "ARTWORK")
+			row.numBg:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+			row.numBg:SetHeight(14)
 			row.num = row:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
-			row.num:SetPoint("RIGHT", 0, 0)
+			row.num:SetPoint("CENTER", row.numBg, "CENTER", 0, 0)
 			row.name = row:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			row.name:SetPoint("LEFT", 0, 0)
 			row.name:SetPoint("RIGHT", row.num, "LEFT", -6, 0)
@@ -3494,6 +3667,7 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 		row.name:ClearAllPoints()
 		row.name:SetPoint("LEFT", ix + (e.itemIcon and 17 or 0), 0)
 		row.name:SetPoint("RIGHT", row.num, "LEFT", -6, 0)
+		local tone   -- Ton des Zahl-Etiketts (nil: kein Etikett)
 		if e.none then
 			row.name:SetText(e.text or "-")
 			row.name:SetTextColor(0.6, 0.57, 0.5)
@@ -3501,15 +3675,15 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 		elseif e.member then
 			-- Mitspieler (Klassenfarbe), hinten die Zahl seiner Quests
 			row.name:SetText(ColoredName(e.name))
-			row.num:SetText("(" .. (e.count or 0) .. ")")
-			row.num:SetTextColor(0.61, 0.57, 0.50)
+			row.num:SetText(tostring(e.count or 0))
+			tone = "grey"
 		elseif e.help then
 			-- Quest des Mitspielers, leicht eingerückt, hinten sein Stand
 			row.name:SetText("  " .. (e.title or QuestName(e.id)))
 			row.name:SetTextColor(0.95, 0.92, 0.86)
 			-- kein Prozentwert: der Stand steht in den Zielzeilen darunter; nur "bereit", wenn alles erledigt ist
 			row.num:SetText(e.ready and T("bereit", "ready") or "")
-			row.num:SetTextColor(0.30, 0.76, 0.42)
+			tone = "ok"
 		else
 			local num, done
 			if e.goal then
@@ -3521,7 +3695,7 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			end
 			row.name:SetTextColor(0.95, 0.92, 0.86)
 			row.num:SetText(num)
-			if done then row.num:SetTextColor(0.30, 0.76, 0.42) else row.num:SetTextColor(0.94, 0.75, 0.29) end
+			tone = done and "ok" or "warn"
 			-- erledigtes Ziel in "Quests in der Nähe": grau und durchgestrichen
 			if e.goal and done and not custom then
 				row.name:SetTextColor(0.5, 0.48, 0.43)
@@ -3529,6 +3703,20 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			end
 			if fresh and e.id and fresh[e.id] then MV.Glow(row) end
 		end
+		-- Zahl-Etikett färben und so breit wie der Text machen
+		local hasNum = (row.num:GetText() or "") ~= "" and tone ~= nil
+		if hasNum then
+			local tc = TONES[tone]
+			row.numBg:SetColorTexture(tc.bg[1], tc.bg[2], tc.bg[3], 1)
+			row.num:SetTextColor(tc.fg[1], tc.fg[2], tc.fg[3])
+			row.numBg:SetWidth(math.ceil(row.num:GetStringWidth()) + 12)
+		end
+		row.numBg:SetShown(hasNum)
+		row.num:SetShown(hasNum)
+		-- Mitspieler als kleine Etiketten direkt vor der Zahl; der Name endet davor
+		local numW = hasNum and (row.numBg:GetWidth() + 6) or 0
+		local cw = LayoutChips(row, row.chips, (not custom) and e.mates or nil, numW, 1)
+		row.name:SetPoint("RIGHT", row, "RIGHT", -(numW + ((cw > 0) and (cw + 6) or 0)), 0)
 		if strikeName then
 			row.strike:ClearAllPoints()
 			row.strike:SetPoint("LEFT", row.name, "LEFT", 0, -1)
@@ -3546,52 +3734,13 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 	return y
 end
 
+-- Ton für "Quest in Reichweite" aus SexyEditMode (Sounds.lua dort): Spielsounds und alle Töne aus LibSharedMedia, für alle
+-- Sexy-Addons gleich. Gespeichert ist "kit:NAME" oder "lsm:NAME"; ältere Werte ("NAME" eines Spielsounds) versteht SexyEditMode auch.
+-- Die Lautstärke eines einzelnen Tons lässt sich in WoW nicht setzen; sie folgt dem gewählten Tonkanal.
 local NearSound = {}
-do
-local SOUND_NAMES = {
-	{ "IG_QUEST_LIST_OPEN", T("Questliste öffnen", "Quest list open") },
-	{ "READY_CHECK", T("Bereitschaftscheck", "Ready check") },
-	{ "RAID_WARNING", T("Schlachtzugswarnung", "Raid warning") },
-	{ "ALARM_CLOCK_WARNING_3", T("Wecker", "Alarm clock") },
-	{ "MAP_PING", T("Kartenping", "Map ping") },
-	{ "UI_QUEST_ROLLING_FORWARD_01", T("Quest abgegeben", "Quest turned in") },
-	{ "TELL_MESSAGE", T("Flüstern", "Whisper") },
-	{ "AUCTION_WINDOW_OPEN", T("Auktionshaus", "Auction house") },
-	{ "UI_EPICLOOT_TOAST", T("Epische Beute", "Epic loot") },
-	{ "IG_PLAYER_INVITE", T("Einladung", "Invitation") },
-}
-
-function NearSound.Options()
-	local list = {}
-	for _, s in ipairs(SOUND_NAMES) do
-		if SOUNDKIT and SOUNDKIT[s[1]] then list[#list + 1] = { value = s[1], label = s[2] } end
-	end
-	local LSM = LibStub("LibSharedMedia-3.0", true)
-	if LSM then
-		local names = {}
-		for name in pairs(LSM:HashTable("sound")) do names[#names + 1] = name end
-		table.sort(names)
-		for _, name in ipairs(names) do
-			if name ~= "None" then list[#list + 1] = { value = "lsm:" .. name, label = name } end
-		end
-	end
-	return list
-end
-
+function NearSound.Options() return SEM:SoundOptions() end
 function NearSound.Play()
-	local key, channel = cfg.nearSoundKey or "IG_QUEST_LIST_OPEN", cfg.nearSoundChannel or "Master"
-	local played
-	if key:sub(1, 4) == "lsm:" then
-		local LSM = LibStub("LibSharedMedia-3.0", true)
-		local path = LSM and LSM:Fetch("sound", key:sub(5), true)
-		if path then played = PlaySoundFile(path, channel) end
-	elseif SOUNDKIT and SOUNDKIT[key] then
-		played = PlaySound(SOUNDKIT[key], channel)
-	end
-	-- gewählter Ton nicht vorhanden oder nicht abspielbar: Standardton
-	if not played then PlaySound((SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_OPEN) or 882, channel) end
-end
-
+	SEM:PlaySound(cfg.nearSoundKey or "kit:IG_QUEST_LIST_OPEN", cfg.nearSoundChannel or "Master")
 end
 
 function RefreshNear()
@@ -3752,6 +3901,14 @@ function RefreshNear()
 				perGoal, questMates = NearMates(e.id, goals)
 			end
 			for j, goal in ipairs(goals) do goal.mates = perGoal[j] end
+			-- Option "Erledigte Ziele ausblenden": nur die offenen zeigen (sonst grau und durchgestrichen)
+			if cfg.nearHideDone then
+				local open = {}
+				for _, goal in ipairs(goals) do
+					if not goal.done then open[#open + 1] = goal end
+				end
+				goals = open
+			end
 			-- Badges zur ganzen Quest rechts im Titel, direkt vor der Entfernung; der Titel endet davor
 			local qw = LayoutChips(row, row.chips, questMates, 8 + (showDist and (row.pill.tex:GetWidth() + 4) or 0), 6)
 			if showDist then
@@ -3940,21 +4097,28 @@ local function CreateNearUI()
 		db = db,
 		settings = {
 			{ type = "header", name = T("Darstellung", "Look"), id = "look" },
+			MV.StyleRow(1), MV.StyleRow(2),
+			MV.Div("content"),
 			{ type = "check", name = T("Kopfzeile ausblenden", "Hide header"),
 				get = function() return cfg.hideHeaderNear end,
 				set = function(v) cfg.hideHeaderNear = v and true or false; RefreshNear() end },
+			{ type = "check", name = T("Stand der Gruppenmitglieder zeigen", "Show the progress of group members"),
+				get = function() return cfg.nearMates end,
+				set = function(v) cfg.nearMates = v and true or false; RefreshNear() end },
+			{ type = "check", name = T("Erledigte Ziele ausblenden (sonst durchgestrichen)", "Hide finished goals (else struck through)"),
+				get = function() return cfg.nearHideDone end,
+				set = function(v) cfg.nearHideDone = v and true or false; RefreshNear() end },
+			MV.Spec("showButtons"), MV.Spec("showDist"), MV.Spec("showAccent"), MV.Spec("showChecks"), MV.Spec("showCounts"), MV.Spec("showBars"),
+			MV.Spec("showDividers"), MV.Spec("showScroll"),
+			MV.Div("size"), MV.Spec("width"), MV.Spec("rowH"),
 			{ type = "slider", name = T("Größte Höhe der Liste (darüber scrollen)", "Largest list height (scroll beyond)"), min = 150, max = 900, step = 25,
 				get = function() return cfg.nearMaxHeight end,
 				set = function(v) cfg.nearMaxHeight = v; RefreshNear() end,
 				format = function(v) return v .. " px" end },
-			{ type = "check", name = T("Stand der Gruppenmitglieder zeigen", "Show the progress of group members"),
-				get = function() return cfg.nearMates end,
-				set = function(v) cfg.nearMates = v and true or false; RefreshNear() end },
-			MV.Spec("width"), MV.Spec("rowH"), MV.Spec("opacity"), MV.Spec("showBars"), MV.Spec("barH"),
-			MV.Spec("fontDelta"), MV.Spec("bandH"), MV.Spec("bgColor"), MV.Spec("borderColor"), MV.Spec("showAccent"), MV.Spec("accentW"),
-			MV.Spec("showDividers"), MV.Spec("showDist"), MV.Spec("showChecks"), MV.Spec("showCounts"), MV.Spec("showButtons"), MV.Spec("showScroll"),
-			MV.Spec("glowColor"), MV.Spec("glowAlpha"),
-			{ type = "header", name = T("Verhalten", "Behavior"), id = "near" },
+			MV.Spec("bandH"), MV.Spec("accentW"), MV.Spec("barH"),
+			MV.Div("font"), MV.Spec("fontDelta"),
+			MV.Div("colors"), MV.Spec("opacity"), MV.Spec("bgColor"), MV.Spec("borderColor"), MV.Spec("glowColor"), MV.Spec("glowAlpha"),
+			{ type = "header", name = T("Verhalten", "Behavior"), id = "near", behavior = true },
 			MV.CombatSpec("minNear"),
 			MV.InstanceSpec("minNear"),
 			{ type = "check", behavior = true, name = T("Fenster einschalten (öffnet sich in Zielnähe)", "Turn the window on (opens near goals)"),
@@ -3974,15 +4138,10 @@ local function CreateNearUI()
 				get = function() return cfg.nearSound end,
 				set = function(v) cfg.nearSound = v and true or false end },
 			{ type = "select", behavior = true, name = T("Ton", "Sound"), options = NearSound.Options,
-				get = function() return cfg.nearSoundKey end,
+				get = function() return SEM:SoundKey(cfg.nearSoundKey) end,
 				set = function(v) cfg.nearSoundKey = v; pcall(NearSound.Play) end },
 			{ type = "select", behavior = true, name = T("Lautstärke (Tonkanal)", "Volume (sound channel)"),
-				options = {
-					{ value = "Master", label = T("Gesamt", "Master") },
-					{ value = "SFX", label = T("Effekte", "Effects") },
-					{ value = "Dialog", label = T("Dialog", "Dialog") },
-					{ value = "Ambience", label = T("Umgebung", "Ambience") },
-				},
+				options = function() return SEM:SoundChannelOptions() end,
 				get = function() return cfg.nearSoundChannel end,
 				set = function(v) cfg.nearSoundChannel = v; pcall(NearSound.Play) end },
 			{ type = "link", name = "SexyQuestHelper", frame = function() return ui end },
@@ -4008,7 +4167,7 @@ local function DoScan(forceBroadcast)
 	scanTimer = nil
 	local ok, zone, ids, titles, key = pcall(ScanQuests)
 	if not ok then
-		print("|cffff4040[SQH]|r Scan-Fehler: " .. tostring(zone))
+		print("|cffff4040SexyQuestHelper|r Scan-Fehler: " .. tostring(zone))
 		return
 	end
 	myZone, myIds, myTitles, myZoneKey = zone, ids, titles, key
@@ -4099,7 +4258,30 @@ frame:SetScript("OnEvent", function(_, event, ...)
 	elseif event == "PLAYER_LOGIN" then
 		SexyQuestHelperDB = SexyQuestHelperDB or {}
 		SexyQuestHelperDB.cfg = SexyQuestHelperDB.cfg or {}
-		cfg = setmetatable(SexyQuestHelperDB.cfg, { __index = DEFAULTS })
+		-- cfg ist ein leerer Stellvertreter: Lesen fragt zuerst den gemeinsamen Stil (MV.shared, nur opacity, bgColor, borderColor,
+		-- ), dann die gespeicherten Werte, dann DEFAULTS; Schreiben geht immer in die gespeicherten Werte
+		local saved = SexyQuestHelperDB.cfg
+		cfg = setmetatable({}, {
+			__index = function(_, k)
+				local o = MV.shared and MV.shared[k]
+				if o ~= nil then return o end
+				local v = saved[k]
+				if v == nil then return DEFAULTS[k] end
+				return v
+			end,
+			__newindex = saved,
+		})
+		MV.UpdateShared()
+		if SEM.RegisterStyleUser then
+			SEM:RegisterStyleUser("SexyQuestHelper", { title = "SexyQuestHelper", apply = function()
+				MV.UpdateShared()
+				MV.ApplySizes()
+				Refresh()
+				if RefreshHelp then RefreshHelp() end
+				if RefreshNear then RefreshNear() end
+				if SexyQuestHelperAPI.ApplyTargets then SexyQuestHelperAPI.ApplyTargets() end   -- Quest-Aktionen (QuestTargets.lua)
+			end })
+		end
 		MV.ApplySizes()
 		ui = CreateUI() -- zuerst, damit /sqh auch bei spaeteren Fehlern funktioniert
 		helpUI = CreateHelpUI()
@@ -4190,7 +4372,7 @@ SLASH_SEXYQUESTHELPER1 = "/sqh"
 SLASH_SEXYQUESTHELPER2 = "/sexyquesthelper"
 SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 	if not ui then
-		print("|cffe8c26a[SQH]|r Oberflaeche nicht initialisiert (Fehler beim Laden?)")
+		print("|cffe8c26aSexyQuestHelper|r Oberflaeche nicht initialisiert (Fehler beim Laden?)")
 		return
 	end
 	arg = (arg or ""):lower()
@@ -4206,12 +4388,12 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 	if arg == "debug" or arg == "debug log" then
 		local keys = {}
 		for name, m in pairs(members) do keys[#keys + 1] = ("%s(%d, v%s)"):format(name, #SortedIds(m.ids), tostring(ST.versions[name] or "?")) end
-		print(("|cffe8c26a[SQH]|r v%s | Kanal=%s | Prefix=%s | gesendet=%d (%s) | empfangen=%d | Addon-Msgs gesamt=%d | letzter Sender=%s"):format(
+		print(("|cffe8c26aSexyQuestHelper|r v%s | Kanal=%s | Prefix=%s | gesendet=%d (%s) | empfangen=%d | Addon-Msgs gesamt=%d | letzter Sender=%s"):format(
 			VERSION, tostring(GroupChannel()),
 			tostring(prefixOk), sendCount, tostring(lastSendResult), recvCount, anyAddonMsgs, lastRecv))
-		print(("|cffe8c26a[SQH]|r Zone='%s' (%s) | Quests=%d | Log-Eintraege=%d | GetInfo=%s | GetQuestLogTitle=%s"):format(
+		print(("|cffe8c26aSexyQuestHelper|r Zone='%s' (%s) | Quests=%d | Log-Eintraege=%d | GetInfo=%s | GetQuestLogTitle=%s"):format(
 			myZone, myZoneKey, #SortedIds(myIds), NumEntries(), tostring(C_QuestLog and C_QuestLog.GetInfo ~= nil), tostring(GetQuestLogTitle ~= nil)))
-		print("|cffe8c26a[SQH]|r Gruppe: " .. table.concat(GroupNames(), ", ") .. " | Daten von: " .. table.concat(keys, ", "))
+		print("|cffe8c26aSexyQuestHelper|r Gruppe: " .. table.concat(GroupNames(), ", ") .. " | Daten von: " .. table.concat(keys, ", "))
 		if arg == "debug log" then
 			for i = 1, NumEntries() do
 				local title, isHeader, _, questID = GetEntry(i)
@@ -4249,7 +4431,7 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 	if checkId then
 		local id = tonumber(checkId)
 		local function list(v) return type(v) == "table" and table.concat(v, ",") or tostring(v) end
-		print(("|cffe8c26a[SQH]|r check %d: QuestDB=%s | annehmbar=%s | erledigt=%s | aktiv=%s"):format(id,
+		print(("|cffe8c26aSexyQuestHelper|r check %d: QuestDB=%s | annehmbar=%s | erledigt=%s | aktiv=%s"):format(id,
 			tostring(_G.QuestDB ~= nil), tostring(CanAccept(id)), tostring(IsDone(id)), tostring(IsActive(id))))
 		if _G.QuestDB then
 			print(("  preQuestSingle=%s preQuestGroup=%s exclusiveTo=%s nextQuestInChain=%s requiredLevel=%s"):format(
@@ -4265,9 +4447,9 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 	if arg == "hidden" or arg == "ausgeblendet" or arg == "near hidden" or arg == "near ausgeblendet" then
 		local list = HiddenList()
 		if #list == 0 then
-			print("|cffe8c26a[SQH]|r " .. T("Keine Quests ausgeblendet.", "No hidden quests."))
+			print("|cffe8c26aSexyQuestHelper|r " .. T("Keine Quests ausgeblendet.", "No hidden quests."))
 		else
-			print("|cffe8c26a[SQH]|r " .. T("Ausgeblendete Quests:", "Hidden quests:"))
+			print("|cffe8c26aSexyQuestHelper|r " .. T("Ausgeblendete Quests:", "Hidden quests:"))
 			for _, h in ipairs(list) do print(("  [%d] %s"):format(h.id, h.name)) end
 			print("  " .. T("Einblenden: /sqh show <ID> oder /sqh show all", "Show again: /sqh show <ID> or /sqh show all"))
 		end
@@ -4278,12 +4460,12 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 		local id = tonumber(showId)
 		if showId == "all" or showId == "alle" then
 			UnhideQuest(nil)
-			print("|cffe8c26a[SQH]|r " .. T("Alle Quests wieder eingeblendet.", "All quests shown again."))
+			print("|cffe8c26aSexyQuestHelper|r " .. T("Alle Quests wieder eingeblendet.", "All quests shown again."))
 		elseif id and IsQuestHidden(id) then
 			UnhideQuest(id)
-			print("|cffe8c26a[SQH]|r " .. T("wieder eingeblendet: ", "shown again: ") .. QuestName(id))
+			print("|cffe8c26aSexyQuestHelper|r " .. T("wieder eingeblendet: ", "shown again: ") .. QuestName(id))
 		else
-			print("|cffe8c26a[SQH]|r " .. T("Diese Quest ist nicht ausgeblendet.", "This quest is not hidden."))
+			print("|cffe8c26aSexyQuestHelper|r " .. T("Diese Quest ist nicht ausgeblendet.", "This quest is not hidden."))
 		end
 		return
 	end

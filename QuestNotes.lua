@@ -39,11 +39,11 @@ local function Send(text)
 	local channel = Get("channel")
 	if channel == "GROUP" and IsInGroup() then
 		local chat = IsInRaid() and "RAID" or ((IsPartyLFG and IsPartyLFG()) and "INSTANCE_CHAT" or "PARTY")
-		local ok, err = pcall(SendChatMessage, "[SQH] " .. text, chat)
-		if not ok then DEFAULT_CHAT_FRAME:AddMessage("|cffe8c26a[SQH]|r " .. text) end
+		local ok, err = pcall(SendChatMessage, "[SexyQuestHelper] " .. text, chat)
+		if not ok then DEFAULT_CHAT_FRAME:AddMessage("|cffe8c26aSexyQuestHelper|r " .. text) end
 	elseif channel == "GUILD" and IsInGuild() then
-		local ok, err = pcall(SendChatMessage, "[SQH] " .. text, "GUILD")
-		if not ok then DEFAULT_CHAT_FRAME:AddMessage("|cffe8c26a[SQH]|r " .. text) end
+		local ok, err = pcall(SendChatMessage, "[SexyQuestHelper] " .. text, "GUILD")
+		if not ok then DEFAULT_CHAT_FRAME:AddMessage("|cffe8c26aSexyQuestHelper|r " .. text) end
 	end
 	-- ohne Gruppe bzw. Gilde gibt es niemanden zu informieren: keine Meldung im eigenen Chat
 end
@@ -98,30 +98,37 @@ local snap, primed = {}, false
 
 -- Fortschritt einer Quest sammeln: je Ziel der neueste Text; nach kurzer Ruhe eine Zeile für die ganze Quest
 local BATCH_WAIT = 2
-local batch = {}   -- [Quest] = { [Ziel-Nr] = Text }
-local PROGRESS_LINE = T("Fortschritt: ", "Progress: ")   -- ohne Questnamen: nur die Ziele mit ihrem Stand
+local batch = {}   -- [Quest] = { [Ziel-Nr] = Text, done = { [Ziel-Nr] = true } }
+local PROGRESS_LINE = T("Fortschritt: ", "Progress: ")   -- ohne Questnamen: nur die Ziele mit ihrem Stand; entfällt, wenn alles Gemeldete fertig ist
 
 -- Gesammelten Fortschritt einer Quest jetzt senden (nach Ruhe oder vor "Bereit zur Abgabe"/"Abgegeben", damit die Reihenfolge stimmt)
 local function FlushProgress(id)
 	local b = batch[id]
 	if not b then return end
 	batch[id] = nil
-	local parts = {}
-	for i = 1, 20 do if b[i] then parts[#parts + 1] = b[i] end end
-	if #parts > 0 then Send(PROGRESS_LINE .. table.concat(parts, "; ")) end
+	local parts, allDone = {}, true
+	for i = 1, 20 do
+		if b[i] then
+			parts[#parts + 1] = b[i]
+			if not b.done[i] then allDone = false end
+		end
+	end
+	if #parts > 0 then Send((allDone and "" or PROGRESS_LINE) .. table.concat(parts, "; ")) end
 end
 
-local function Progress(id, index, text)
-	if not Get("progressBatch") then Send(PROGRESS_LINE .. text); return end
+-- done: das Ziel ist mit diesem Schritt fertig (dann ohne "Fortschritt:")
+local function Progress(id, index, text, done)
+	if not Get("progressBatch") then Send((done and "" or PROGRESS_LINE) .. text); return end
 	local b = batch[id]
 	if not b then
-		b = {}
+		b = { done = {} }
 		batch[id] = b
 		C_Timer.After(BATCH_WAIT, function()
 			if batch[id] == b then FlushProgress(id) end
 		end)
 	end
 	b[index] = text
+	b.done[index] = done and true or nil
 end
 
 -- Vergleicht den Questlog mit dem letzten Stand und meldet, was sich geändert hat. announce = false: nur Stand merken.
@@ -140,7 +147,7 @@ local function Check(announce)
 					local changed = p and (o.have > p.have or (o.done and not p.done))
 					-- "nur erfüllte Ziele": der Zähler allein zählt nicht, das Ziel muss gerade fertig geworden sein
 					if changed and o.text ~= "" and (mode == "all" or (o.done and not p.done)) then
-						Progress(id, i, o.text)
+						Progress(id, i, o.text, o.done)
 					end
 				end
 			end

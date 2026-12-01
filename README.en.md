@@ -24,7 +24,7 @@ Compares the quests of your current zone with every group member who also runs t
 - 🏷️ **Tooltip and click:** hover a quest for its tooltip. Click opens it in your quest log, Shift-click puts the link in chat.
 - 🗺️ **Zone based:** only quests of your current zone are compared. The zone is shown as a badge in the title band. The comparison uses the map ID instead of the name, so it also works between clients in different languages.
 - 🔄 **Versions at a glance:** `/sqh version` shows who runs which addon version and whether it is up to date.
-- 🎨 **Consistent look:** dark brown surface, gold frame, title band with a zone badge. Fonts: **Marcellus** for the title, **Inter** for all other text (bundled, SIL Open Font License).
+- 🎨 **Consistent look:** dark brown surface, gold frame, title band with a zone badge. Fonts: **Morpheus** (game font) for the title, **Inter** for all other text (bundled, SIL Open Font License).
 - 🤝 **Help your group:** a second window lists quests you have already finished (or only have to hand in) that a member still has, with their progress (single goals and percent). Click the name to whisper (left) or target (right). Optional: turn it on in Edit Mode and it opens by itself; `/sqh help` toggles it either way.
 - 📍 **Quests nearby:** a third window lists your open quests whose goals are within range (default 60 yards, adjustable), with the single goals and the distance. The goal positions come from the **QuestieDB** addon (creatures, objects, items via their drop sources, explore areas). It also learns while you play: when the progress of a quest rises (e.g. after the first kill) your position counts as an area of that quest, so it works without QuestieDB as well. Optional, turn it on in Edit Mode, `/sqh near` toggles it. Quests that show up everywhere (e.g. the pages of "The Green Hills of Stranglethorn", which drop from almost every enemy) can be hidden with a right-click; the button "Hidden: N" at the top of the window opens the list of hidden quests with a "Show" button (also in the Edit Mode dialog), or use `/sqh hidden` and `/sqh show <ID|all>`. Right-click hiding also works in the main window and in "Help your group" (one shared list for all windows). On the right of each goal, directly before your own progress, small badges with the class icon show the progress of your group members running the addon (e.g. "3/8" or a check mark, hover for the name); members without the addon show a grey "?" (can be turned off in Edit Mode). Beyond a set height (default 400 px) the list scrolls with the mouse wheel.
 - ⚙️ **Adjustable in Edit Mode:** delay before it appears, close automatically, sound, hide the zone in the title.
@@ -36,6 +36,11 @@ Compares the quests of your current zone with every group member who also runs t
 ## 🔧 How it works
 
 Every player running the addon sends the quest IDs of the current zone to the group over hidden addon messages. Each client compares its own list with the received ones. In addition, players tell each other which quests from the other's list they have already turned in or cannot accept. Group members without the addon cannot be compared, `/sqh version` lists them as "no addon / no data".
+
+---
+
+## 🎨 Shared style
+With the tick **"Use the shared style (SexyEditMode)"** at the top of the look settings, fonts, title size, bar texture, window border, border and background color and opacity of the three windows come from SexyEditMode (/sem › SexyEditMode › Shared style). The font size of the content stays your own. The own options for the rest are hidden then and apply again once the tick is off.
 
 ---
 

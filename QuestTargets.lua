@@ -121,7 +121,7 @@ local function Gather(debug)
 			local inZone = not zoneOnly or not header or header == zones[1] or header == zones[2] or header == zones[3]
 			-- Der Kopf im Questlog ist der Ort der Annahme: liegen die Ziele laut QuestieDB hier, zählt die Quest auch
 			if not inZone and SexyQuestHelperAPI and SexyQuestHelperAPI.QuestHere then inZone = SexyQuestHelperAPI.QuestHere(id) end
-			if debug then print(("|cffe8c26a[SQH]|r %s | Gebiet im Log: %s | passt: %s"):format(tostring(title), tostring(header), tostring(inZone))) end
+			if debug then print(("|cffe8c26aSexyQuestHelper|r %s | Gebiet im Log: %s | passt: %s"):format(tostring(title), tostring(header), tostring(inZone))) end
 			if inZone then
 				-- Gegenstand, den die Quest benutzen lässt (Knopf im Questlog): erscheint im Fenster, solange man im Questgebiet ist
 				if Get("showItems", true) then
@@ -206,7 +206,10 @@ frame.band:SetPoint("TOPLEFT", 3, -3)
 frame.band:SetPoint("TOPRIGHT", -3, -3)
 frame.band:SetHeight(HEAD - 3)
 frame.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], ui.BAND[4] or 1)
-frame.title = ui.Text(frame, "GameFontNormal", 14)
+-- Schriften wie in den anderen Fenstern von SexyQuestHelper: die Texte entstehen direkt aus dessen Schriftobjekten (Titel: Morpheus,
+-- Text: Inter), die den eigenen Einstellungen und dem gemeinsamen Stil von SexyEditMode folgen. Nicht über ui.Text: dort wird die
+-- Schrift fest gesetzt, und eine fest gesetzte Schrift hat Vorrang vor dem Schriftobjekt (Änderungen kämen nicht an).
+frame.title = frame:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
 frame.title:SetPoint("LEFT", frame.band, "LEFT", 8, 0)
 frame.title:SetTextColor(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3])
 frame.title:SetText(T("Quest-Aktionen", "Quest actions"))
@@ -262,6 +265,7 @@ local function Ids()
 end
 
 local RebuildSoon   -- wird unten gesetzt (Soon)
+local Apply         -- wird unten gesetzt (Neuaufbau des Fensters); hier bekannt für die Mittelklick-Knöpfe in GetRow
 
 -- Option "Standbild": statt eines bewegten 3D-Modells ein ruhendes 2D-Bild, wie es auch das Dungeon Journal macht:
 -- SetPortraitTextureFromCreatureDisplayID zeichnet das Modell einmal in eine Textur. Dafür braucht es die DisplayID der Kreatur; ein
@@ -271,7 +275,7 @@ local RebuildSoon   -- wird unten gesetzt (Soon)
 local STILL_WAIT = 3
 -- Standbild ist der Standard; bewegte 3D-Modelle nur mit der Option "animatedAvatar"
 local function StaticOn() return not Get("animatedAvatar", false) end
-local still = { queue = {}, queued = {} }
+local still = { queue = {}, queued = {}, ready = {} }   -- ready[DisplayID]: in dieser Sitzung schon einmal geladen
 
 local function StillAvailable() return type(SetPortraitTextureFromCreatureDisplayID) == "function" end
 
@@ -279,6 +283,18 @@ local function Displays()
 	local c = Cfg()
 	c.displays = c.displays or {}
 	return c.displays
+end
+
+-- Kreatur-ID -> DisplayID der Bosse und Seltenen (BossDisplays.lua): dafür ist kein Auflösen über das versteckte Modell nötig
+local function BossDisplay(id)
+	return SexyQuestHelperBossDisplays and SexyQuestHelperBossDisplays[id]
+end
+
+-- bekannte DisplayID: eigene Auflösung hat Vorrang vor der Liste der Bosse (die auch ein "nicht auflösbar" ersetzt)
+local function KnownDisplay(id)
+	local own = Displays()[id]
+	if own then return own end
+	return BossDisplay(id)
 end
 
 local function StillStage()
@@ -313,8 +329,8 @@ local function DrawUnitStill(row, unit)
 	row.portraitId = nil
 	tex:SetParent(row)
 	tex:ClearAllPoints()
-	tex:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -1)
-	tex:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -1, 1)
+	tex:SetPoint("TOPLEFT", row.face, "TOPLEFT", 1, -1)
+	tex:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -1, 1)
 	tex:SetDrawLayer("ARTWORK", 1)
 	tex:SetTexCoord(0, 1, 0, 1)
 	pcall(SetPortraitTexture, tex, unit)
@@ -326,10 +342,57 @@ local function DrawUnitStill(row, unit)
 end
 
 -- Kreatur-ID -> DisplayID über das versteckte Modell, eine nach der anderen
+-- Kennt der Client die Kreatur schon? SetCreature zeichnet nur aus dem Cache des Clients: eine unbekannte Kreatur bleibt leer, und das
+-- Modell versucht es nicht erneut (so beschrieben und gelöst in Polestar, Core/Compat.lua). Der Tooltip ihres Unit-Links nennt sie,
+-- sobald sie im Cache ist; die Abfrage selbst lässt den Client beim Server nachfragen (ohne Ereignis danach: später erneut fragen).
+-- true: im Cache, false: noch nicht, nil: lässt sich auf diesem Client nicht prüfen.
+local CACHE_WAIT, CACHE_RETRY = 30, 1
+local creatureCached = {}
+local function CreatureCached(id)
+	if creatureCached[id] then return true end
+	local get = C_TooltipInfo and C_TooltipInfo.GetHyperlink
+	if not get then return nil end
+	local ok, data = pcall(get, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
+	local line = ok and type(data) == "table" and type(data.lines) == "table" and data.lines[1]
+	local text = type(line) == "table" and line.leftText
+	if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) or text == "" or text == UNKNOWNOBJECT
+		or text == RETRIEVING_DATA then
+		return false
+	end
+	creatureCached[id] = true
+	return true
+end
+
 local function ResolveNext()
 	if still.current then return end
-	local id = table.remove(still.queue, 1)
-	if not id then return end
+	-- Die erste ID, die der Client schon kennt. Noch nicht im Cache: ans Ende der Warteschlange (die Abfrage hat sie beim Server
+	-- angefragt); nach CACHE_WAIT Sekunden gibt es diese ID für jetzt auf (beim nächsten Anzeigen wird sie wieder angefragt).
+	-- Kennt der Client keine, geht es in CACHE_RETRY Sekunden weiter.
+	local id
+	still.askedAt = still.askedAt or {}
+	for _ = 1, #still.queue do
+		local cand = table.remove(still.queue, 1)
+		if CreatureCached(cand) ~= false then
+			id = cand
+			still.askedAt[cand] = nil
+			break
+		end
+		local now = GetTime()
+		still.askedAt[cand] = still.askedAt[cand] or now
+		if now - still.askedAt[cand] < CACHE_WAIT then
+			still.queue[#still.queue + 1] = cand
+		else
+			still.askedAt[cand] = nil
+			still.queued[cand] = nil
+		end
+	end
+	if not id then
+		if not still.retrying and #still.queue > 0 then
+			still.retrying = true
+			C_Timer.After(CACHE_RETRY, function() still.retrying = false; ResolveNext() end)
+		end
+		return
+	end
 	still.current = id
 	local m = still.model
 	if not m then
@@ -362,7 +425,7 @@ local function ResolveNext()
 end
 
 local function QueueResolve(id)
-	if still.queued[id] or Displays()[id] == false then return end
+	if still.queued[id] or Displays()[id] == false or BossDisplay(id) then return end
 	still.queued[id] = true
 	still.queue[#still.queue + 1] = id
 	ResolveNext()
@@ -374,7 +437,7 @@ local function StillPortrait(row, id)
 	row.portraitId = nil
 	-- schon aus einer Einheit gezeichnet (für denselben Mob): bleibt
 	if row.stillSource == "unit" and row.stillName == row.mob and row.still and row.still:IsShown() then return end
-	local display = id and Displays()[id]
+	local display = id and KnownDisplay(id)
 	if not display then
 		ClearStill(row)
 		row.skull:Show()
@@ -401,13 +464,12 @@ local function StillPortrait(row, id)
 		row.skull:Show()
 		return
 	end
-	row.skull:Show()   -- bis das Bild geladen ist
-	C_Timer.After(STILL_WAIT, function()
+	local function Attach()
 		if row.still ~= tex or row.stillDisplay ~= display or not StaticOn() then return end
 		tex:SetParent(row)
 		tex:ClearAllPoints()
-		tex:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -1)
-		tex:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -1, 1)
+		tex:SetPoint("TOPLEFT", row.face, "TOPLEFT", 1, -1)
+		tex:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -1, 1)
 		tex:SetDrawLayer("ARTWORK", 1)
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:Show()
@@ -415,7 +477,17 @@ local function StillPortrait(row, id)
 		-- grau wie das Symbol (siehe UpdateNear)
 		tex:SetDesaturated(row.dim and true or false)
 		tex:SetAlpha(row.dim and 0.4 or 1)
-	end)
+		still.ready[display] = true
+	end
+	-- Schon einmal in dieser Sitzung geladen: das Modell liegt im Speicher des Clients, das Bild ist sofort fertig (kein schwarzes
+	-- Quadrat). Dann gleich ins Symbol, ohne Totenkopf und Wartezeit; das war die Pause bei jedem Gebietswechsel, wenn die
+	-- Symbole neu verteilt werden.
+	if still.ready[display] then
+		Attach()
+		return
+	end
+	row.skull:Show()   -- bis das Bild geladen ist
+	C_Timer.After(STILL_WAIT, Attach)
 end
 
 local function UnitStill(unit)
@@ -455,25 +527,28 @@ local function GetRow(i)
 	row = CreateFrame("Button", nil, frame.content, "SecureActionButtonTemplate")
 	row:RegisterForClicks("AnyUp")
 	row:SetAttribute("useOnKeyDown", false)
+	-- Bildfläche: im Raster (kompakt) der ganze Knopf, in der Liste (normal) ein Quadrat vorn; alles Bildhafte hängt daran
+	row.face = CreateFrame("Frame", nil, row)
+	row.face:SetAllPoints()
 	row.edge = row:CreateTexture(nil, "BACKGROUND")
-	row.edge:SetAllPoints()
+	row.edge:SetAllPoints(row.face)
 	row.edge:SetColorTexture(ui.EDGE[1], ui.EDGE[2], ui.EDGE[3], 1)
 	row.bg = row:CreateTexture(nil, "BACKGROUND", nil, 1)
-	row.bg:SetPoint("TOPLEFT", 1, -1)
-	row.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+	row.bg:SetPoint("TOPLEFT", row.face, "TOPLEFT", 1, -1)
+	row.bg:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -1, 1)
 	row.bg:SetColorTexture(ui.ROWBG[1], ui.ROWBG[2], ui.ROWBG[3], 1)
 	row.skull = row:CreateTexture(nil, "ARTWORK")
-	row.skull:SetPoint("TOPLEFT", 5, -5)
-	row.skull:SetPoint("BOTTOMRIGHT", -5, 5)
+	row.skull:SetPoint("TOPLEFT", row.face, "TOPLEFT", 5, -5)
+	row.skull:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -5, 5)
 	row.skull:SetTexture(SKULL)
 	row.icon = row:CreateTexture(nil, "ARTWORK")   -- Symbol eines Questgegenstands
-	row.icon:SetPoint("TOPLEFT", 2, -2)
-	row.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+	row.icon:SetPoint("TOPLEFT", row.face, "TOPLEFT", 2, -2)
+	row.icon:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -2, 2)
 	row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 	row.icon:Hide()
 	row.model = CreateFrame("PlayerModel", nil, row)
-	row.model:SetPoint("TOPLEFT", 1, -1)
-	row.model:SetPoint("BOTTOMRIGHT", -1, 1)
+	row.model:SetPoint("TOPLEFT", row.face, "TOPLEFT", 1, -1)
+	row.model:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -1, 1)
 	row.model:Hide()
 	row.over = CreateFrame("Frame", nil, row)
 	row.over:SetAllPoints()
@@ -483,11 +558,34 @@ local function GetRow(i)
 	row.hl:SetColorTexture(1, 1, 1, 0.12)
 	row.countBg = row.over:CreateTexture(nil, "BACKGROUND")   -- dunkle Fläche hinter dem Zähler im kompakten Modus
 	row.countBg:SetColorTexture(0, 0, 0, 0.65)
-	row.count = ui.Text(row.over, "GameFontHighlightSmall", 12)
+	row.count = row.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	row.countBg:SetPoint("TOPLEFT", row.count, "TOPLEFT", -2, 1)
 	row.countBg:SetPoint("BOTTOMRIGHT", row.count, "BOTTOMRIGHT", 2, -1)
 	row.count:SetPoint("TOP", row, "BOTTOM", 0, -2)   -- Zähler mittig unter dem Symbol
 	row.count:SetTextColor(0.94, 0.75, 0.29)
+	-- Kompakt, nur das erste Monster je Quest: "+N" oben rechts = so viele weitere Monster sind eingeklappt
+	row.moreBg = row.over:CreateTexture(nil, "BACKGROUND")
+	row.moreBg:SetColorTexture(0.078, 0.157, 0.227, 0.9)
+	row.more = row.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+	row.more:SetPoint("TOPRIGHT", row.face, "TOPRIGHT", -2, -2)
+	-- Name des Monsters (nur in der Listenansicht des normalen Modus)
+	row.label = row.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
+	row.label:SetJustifyH("LEFT")
+	row.label:SetWordWrap(false)
+	row.label:Hide()
+	row.more:SetTextColor(0.53, 0.8, 1)
+	row.moreBg:SetPoint("TOPLEFT", row.more, "TOPLEFT", -2, 1)
+	row.moreBg:SetPoint("BOTTOMRIGHT", row.more, "BOTTOMRIGHT", 2, -1)
+	row.more:Hide()
+	row.moreBg:Hide()
+	-- Mittelklick klappt die Quest auf oder zu (kein gesichertes Makro dafür: type3 bleibt leer, das Umschalten läuft danach)
+	row:HookScript("OnClick", function(self, button)
+		if button ~= "MiddleButton" or not self.expandKey or editing then return end
+		frame.expanded = frame.expanded or {}
+		frame.expanded[self.expandKey] = (not frame.expanded[self.expandKey]) or nil
+		GameTooltip:Hide()
+		Apply()   -- im Kampf wartet das Umbauen bis nach dem Kampf
+	end)
 	row:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		if self.itemID then
@@ -503,6 +601,11 @@ local function GetRow(i)
 		if not editing then
 			GameTooltip:AddLine(T("Klick: anvisieren (das Monster muss in Sichtweite sein)", "Click: target (the mob must be in sight)"), 0.6, 0.6, 0.6)
 			GameTooltip:AddLine(T("Rechtsklick: in den Gruppenchat schreiben", "Right click: post to group chat"), 0.6, 0.6, 0.6)
+			if self.expandKey and (self.moreCount or 0) > 0 then
+				GameTooltip:AddLine(T("Mittelklick: %d weitere Monster zeigen", "Middle click: show %d more mobs"):format(self.moreCount), 0.6, 0.6, 0.6)
+			elseif self.expandKey and self.expanded then
+				GameTooltip:AddLine(T("Mittelklick: wieder einklappen", "Middle click: collapse again"), 0.6, 0.6, 0.6)
+			end
 		end
 		GameTooltip:Show()
 	end)
@@ -517,6 +620,7 @@ end
 local DIM = 0.4   -- Deckkraft eines grauen Symbols (kein Monster in der Nähe)
 local function ModelAlpha(row, a)
 	row.model:SetAlpha((a or frame:GetAlpha()) * (row.dim and DIM or 1))
+	if row.label then row.label:SetAlpha(row.dim and 0.55 or 1) end
 	if row.still then   -- Standbild: erbt die Deckkraft des Fensters, nur das Grau kommt dazu
 		row.still:SetAlpha(row.dim and DIM or 1)
 		row.still:SetDesaturated(row.dim and true or false)
@@ -609,7 +713,8 @@ local function ScanNear()
 	if changed then
 		UpdateNear()
 		-- Reihenfolge ändert sich (Monster in der Nähe zuerst): neu aufbauen, nicht im Kampf (gesicherte Knöpfe)
-		if Get("sortNear", true) and not InCombatLockdown() and RebuildSoon then RebuildSoon() end
+		-- (kompakt mit nur dem ersten Monster je Quest: welches Monster vorn steht, hängt ebenfalls an der Nähe)
+		if (Get("sortNear", true) or frame.firstOnly) and not InCombatLockdown() and RebuildSoon then RebuildSoon() end
 	end
 end
 C_Timer.NewTicker(0.5, function()
@@ -622,12 +727,14 @@ local function Highlight()
 	if not okName then target = nil end
 	for _, row in ipairs(rows) do
 		local on = row:IsShown() and target ~= nil and row.mob == target and not row.itemID
-		local c = on and ui.GOLD or ui.EDGE
-		row.edge:SetColorTexture(c[1], c[2], c[3], 1)
-		local inset = on and 2 or 1
+		local icon = frame.style and frame.style.icon
+		local size = icon and icon.size or 1
+		local c = on and ui.GOLD or (icon and { icon.r, icon.g, icon.b } or ui.EDGE)
+		row.edge:SetColorTexture(c[1], c[2], c[3], (on or size > 0) and 1 or 0)
+		local inset = on and size + 1 or size
 		row.bg:ClearAllPoints()
-		row.bg:SetPoint("TOPLEFT", inset, -inset)
-		row.bg:SetPoint("BOTTOMRIGHT", -inset, inset)
+		row.bg:SetPoint("TOPLEFT", row.face, "TOPLEFT", inset, -inset)
+		row.bg:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -inset, inset)
 	end
 end
 
@@ -790,7 +897,7 @@ function HK.Row(i)
 end
 
 -- Symbole neu aufbauen (nur außerhalb des Kampfs: gesicherte Knöpfe)
-local function Apply()
+function Apply()   -- die lokale Variable von oben
 	if InCombatLockdown() then
 		pending = true
 		return
@@ -834,13 +941,22 @@ local function Apply()
 		end
 		list = kept
 	end
-	if Get("sortDistance", true) and haveDist then
-		local order = {}
-		for i, g in ipairs(list) do order[g] = i end
+	-- Klebrig (SexyQuestHelperAPI.StickyOrder): eine Quest rückt erst vor eine andere, wenn sie deutlich näher ist. Sonst
+	-- tauschten Quests mit übereinanderliegenden Gebieten beim Laufen ständig die Plätze.
+	if Get("sortDistance", true) and haveDist and SexyQuestHelperAPI.StickyOrder then
+		local order, qids, seen = {}, {}, {}
+		for i, g in ipairs(list) do
+			order[g] = i
+			if g.questId and not seen[g.questId] then
+				seen[g.questId] = true
+				qids[#qids + 1] = g.questId
+			end
+		end
+		local rank = {}
+		for i, id in ipairs(SexyQuestHelperAPI.StickyOrder(qids, distOf, frame.questOrder)) do rank[id] = i end
 		table.sort(list, function(a, b)
-			local da, db = a.questId and distOf[a.questId], b.questId and distOf[b.questId]
-			if da and db and da ~= db then return da < db end
-			if (da and true or false) ~= (db and true or false) then return da and true or false end
+			local ra, rb = a.questId and rank[a.questId] or 1e9, b.questId and rank[b.questId] or 1e9
+			if ra ~= rb then return ra < rb end
 			return order[a] < order[b]
 		end)
 	end
@@ -868,19 +984,61 @@ local function Apply()
 	local opacity = Get("opacity", ui.BG[4] or 0.96)
 	local showCount = Get("showCount", true)
 	local cc = Get("countColor", nil) or { r = 0.94, g = 0.75, b = 0.29 }
-	frame:SetBackdropColor(ui.BG[1], ui.BG[2], ui.BG[3], opacity)
+	-- Gemeinsamer Stil von SexyEditMode (Haken bei SexyQuestHelper): Fensterrahmen, Hintergrund, Deckkraft und Icon-Rahmen
+	local st = SEM.StyleOn and SEM:StyleOn("SexyQuestHelper") and SEM:GetStyle() or nil
+	frame.style = st
+	if st then
+		frame:SetBackdrop(st.backdrop)
+		frame.styled = true
+		opacity = st.opacity
+	elseif frame.styled then
+		ui.Backdrop(frame, ui.BG, ui.EDGE)
+		frame.styled = nil
+	end
+	local bg, edge = st and st.bg or ui.BG, st and st.borderColor or ui.EDGE
+	frame:SetBackdropColor(bg[1], bg[2], bg[3], opacity)
+	frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
 	frame.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], opacity)
 
-	-- Kompakter Modus: keine Kopfzeile, keine Gruppen, enge Abstände, der Zähler sitzt im Symbol
+	-- Kompakter Modus: nur die Symbole rücken zusammen (enge Abstände, der Zähler sitzt im Symbol); Kopfzeile und Questnamen
+	-- folgen weiter "Kopfzeile ausblenden" und "Nach Quests gruppieren"
 	local compact = Get("compact", false) or (Get("instance", "show") == "mini" and InDungeon())   -- kompakt auch in der Instanz, wenn so eingestellt
-	local groupBy = Get("groupByQuest", true) and not compact
+	local groupBy = Get("groupByQuest", true)
 	if compact then gap = math.min(gap, 3) end
 
 	-- Kopfzeile ausblenden: Band und Titel weg, die Symbole rücken nach oben
-	local hide = Get("hideHeader", false) or compact
+	local hide = Get("hideHeader", false)
 	local head = hide and 4 or HEAD
 	frame.band:SetShown(not hide)
 	frame.title:SetShown(not hide)
+
+	-- "Nur das erste Monster je Quest" (Liste und kompakt): je Quest bleibt ein Monster sichtbar, das erste in der Nähe (sonst das erste
+	-- überhaupt); ein Klick darauf visiert wie immer genau dieses Monster an. Questgegenstände bleiben. Die übrigen Monster zeigt
+	-- ein Mittelklick (frame.expanded, nur für diese Sitzung); das Symbol trägt dann "+N".
+	local firstOnly = Get("compactFirst", true)
+	frame.firstOnly = firstOnly
+	frame.expanded = frame.expanded or {}
+	local expandKeyOf, moreOf = {}, {}
+	if firstOnly then
+		local rep = {}
+		for _, g in ipairs(list) do
+			local k = not g.item and (g.questId or g.quest) or nil
+			if k then
+				expandKeyOf[g] = k
+				if not rep[k] or (not near[rep[k].name] and near[g.name]) then rep[k] = g end
+			end
+		end
+		local kept = {}
+		for _, g in ipairs(list) do
+			local k = expandKeyOf[g]
+			if not k or frame.expanded[k] or rep[k] == g then
+				kept[#kept + 1] = g
+			else
+				moreOf[rep[k]] = (moreOf[rep[k]] or 0) + 1
+			end
+		end
+		list = kept
+	end
 
 	-- Abschnitte: bei "Nach Quests gruppieren" je Quest eine Überschrift mit ihren Monstern, sonst ein Abschnitt ohne Überschrift
 	local sections, byKey = {}, {}
@@ -915,8 +1073,33 @@ local function Apply()
 	if fixedW > 0 then fixedW = math.max(120, fixedW) end
 	local perRowEff = fixedW > 0 and math.max(1, math.floor((fixedW - 2 * PAD + gap) / (size + gap))) or perRow
 
-	local counterBelow = showCount and not compact
+	-- Normaler Modus: Liste, je Monster eine Zeile (Bild vorn, Name, Zähler hinten); kompakt: Raster aus Symbolen
+	local listMode = not compact
+	if listMode then perRowEff = 1 end
+	local counterBelow = showCount and not compact and not listMode
 	local cell = size + (counterBelow and 15 or 0)   -- Höhe einer Zelle: Symbol plus Zähler darunter
+	-- Breite der Liste (ohne feste Breite): breitester Name und Zähler
+	local maxNameW, maxCountW = 0, 0
+	if listMode then
+		local probe = frame.measure or frame.content:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
+		frame.measure = probe
+		probe:Hide()
+		local probeCount = frame.measureCount or frame.content:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+		frame.measureCount = probeCount
+		probeCount:Hide()
+		for _, sec in ipairs(sections) do
+			for _, g in ipairs(sec.items) do
+				probe:SetText(g.name or "")
+				maxNameW = math.max(maxNameW, probe:GetStringWidth())
+				if showCount and g.need > 0 then
+					probeCount:SetText(g.have .. "/" .. g.need)
+					maxCountW = math.max(maxCountW, probeCount:GetStringWidth())
+				end
+			end
+		end
+	end
+	local listW = math.ceil(2 * PAD + size + 6 + maxNameW + (maxCountW > 0 and (8 + maxCountW) or 0))
+	local rowW = (fixedW > 0 and fixedW or math.max(listW, hide and 0 or 160)) - 2 * PAD
 	local ids = Ids()
 	local mark = Get("markSkull", true)
 	local aliveOnly = Get("aliveOnly", true)
@@ -959,7 +1142,7 @@ local function Apply()
 				h.pill = h:CreateTexture(nil, "ARTWORK")
 				h.pill:SetPoint("LEFT", h, "LEFT", 6, 0)
 				h.pill:SetHeight(16)
-				h.label = ui.Text(h, "GameFontHighlightSmall", 12)
+				h.label = h:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 				h.label:SetPoint("CENTER", h.pill, "CENTER")
 				h.label:SetWordWrap(false)
 				-- Entfernung als Etikett rechts, im Ton "they" wie bei "Quests in der Nähe"
@@ -967,7 +1150,7 @@ local function Apply()
 				h.distBg:SetHeight(16)
 				h.distBg:SetPoint("RIGHT", h, "RIGHT", -6, 0)
 				h.distBg:SetColorTexture(0.078, 0.157, 0.227, 1)
-				h.distText = ui.Text(h, "GameFontHighlightSmall", 11)
+				h.distText = h:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 				h.distText:SetPoint("CENTER", h.distBg, "CENTER")
 				h.distText:SetTextColor(0.53, 0.8, 1)
 				frame.heads[heads] = h
@@ -1006,16 +1189,45 @@ local function Apply()
 				local col, line = (i - 1) % cols, math.floor((i - 1) / cols)
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", frame.content, "TOPLEFT", PAD + col * (size + gap), -(y + line * (cell + gap)))
-				row:SetSize(size, size)
+				row.face:ClearAllPoints()
+				if listMode then
+					-- ganze Zeile klickbar: Bild vorn, Name, Zähler hinten
+					row:SetSize(rowW, size)
+					row.face:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+					row.face:SetSize(size, size)
+					row.label:ClearAllPoints()
+					row.label:SetPoint("LEFT", row.face, "RIGHT", 6, 0)
+					row.label:SetPoint("RIGHT", row, "RIGHT", -((showCount and g.need > 0) and (maxCountW + 8) or 0), 0)
+					row.label:SetText(g.name or "")
+					row.label:Show()
+				else
+					row:SetSize(size, size)
+					row.face:SetAllPoints()
+					row.label:Hide()
+				end
 				row.mob, row.have, row.need = g.name, g.have, g.need
 				row.quest, row.questId = g.quest, g.questId
 				row.count:SetShown(showCount and g.need > 0)
 				row.countBg:SetShown(compact and showCount and g.need > 0)
 				row.count:ClearAllPoints()
-				if compact then row.count:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -3, 3) else row.count:SetPoint("TOP", row, "BOTTOM", 0, -2) end
+				if compact then
+					row.count:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -3, 3)
+				elseif listMode then
+					row.count:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+				else
+					row.count:SetPoint("TOP", row, "BOTTOM", 0, -2)
+				end
 				row.count:SetText(g.have .. "/" .. g.need)
 				if g.drop then row.count:SetTextColor(0.6, 0.8, 1) else row.count:SetTextColor(cc.r, cc.g, cc.b) end
 				row.itemID = g.item
+				-- Auf- und Zuklappen per Mittelklick (siehe firstOnly oben)
+				local k = expandKeyOf[g]
+				row.expandKey = k
+				row.moreCount = moreOf[g] or 0
+				row.expanded = k and frame.expanded[k] or nil
+				row.more:SetText("+" .. row.moreCount)
+				row.more:SetShown(row.moreCount > 0)
+				row.moreBg:SetShown(row.moreCount > 0)
 				if g.item then
 					-- Questgegenstand: Symbol des Gegenstands, Klick benutzt ihn
 					row.icon:SetTexture(g.icon)
@@ -1046,7 +1258,7 @@ local function Apply()
 	Highlight()
 
 	-- Größe: Breite nach den Symbolen, Höhe bis "Maximale Höhe", darüber scrollt der Bereich
-	local w = fixedW > 0 and fixedW or math.max(2 * PAD + maxCols * size + (maxCols - 1) * gap, hide and 0 or 130)
+	local w = fixedW > 0 and fixedW or (listMode and (rowW + 2 * PAD)) or math.max(2 * PAD + maxCols * size + (maxCols - 1) * gap, hide and 0 or 130)
 	local contentH = math.max(4, y - SEC_GAP) + PAD
 	local maxView = math.max(80, Get("maxHeight", 360) - head)
 	local viewH = math.min(contentH, maxView)
@@ -1126,15 +1338,9 @@ C_Timer.NewTicker(2, function()
 	end
 	-- neu aufbauen (nur außerhalb des Kampfs) nur, wenn die Sortierung sich ändern würde
 	if (not Get("sortDistance", true) and maxDist <= 0) or InCombatLockdown() then return end
-	local pos = {}
-	for i, id in ipairs(ids) do pos[id] = i end
-	if Get("sortDistance", true) then
-		table.sort(ids, function(a, b)
-			local da, db = dist[a], dist[b]
-			if da and db and da ~= db then return da < db end
-			if (da and true or false) ~= (db and true or false) then return da and true or false end
-			return pos[a] < pos[b]
-		end)
+	-- dieselbe klebrige Reihenfolge wie beim Aufbau (siehe Apply): nur ein deutlicher Unterschied baut neu auf
+	if Get("sortDistance", true) and SexyQuestHelperAPI.StickyOrder then
+		ids = SexyQuestHelperAPI.StickyOrder(ids, dist, frame.questOrder)
 	end
 	if table.concat(ids, ",") ~= frame.orderSig then Apply() end
 end)
@@ -1150,6 +1356,8 @@ local function Soon()
 end
 
 RebuildSoon = Soon
+SexyQuestHelperAPI = SexyQuestHelperAPI or {}
+SexyQuestHelperAPI.ApplyTargets = function() Apply() end   -- gemeinsamer Stil geändert (SexyQuestHelper.lua)
 -- Für SexyQuestHelper.lua: Quest aus- oder eingeblendet, das Fenster neu aufbauen
 if SexyQuestHelperAPI then SexyQuestHelperAPI.RefreshTargets = Soon end
 
@@ -1171,7 +1379,7 @@ end
 
 SLASH_SQHTARGETS1 = "/sqhtargets"
 SlashCmdList["SQHTARGETS"] = function()
-	local function say(text) print("|cffe8c26a[SQH]|r " .. text) end
+	local function say(text) print("|cffe8c26aSexyQuestHelper|r " .. text) end
 	say(T("Quest-Aktionen", "Quest actions") .. ": " .. (Get("enabled", true) and "on" or "off") .. ", " .. tostring(GetZoneText()))
 	-- jeder Schritt einzeln geschützt: ein Fehler erscheint im Chat statt still zu enden
 	local ok, list = pcall(Gather, true)
@@ -1224,12 +1432,32 @@ ev:SetScript("OnEvent", function(_, event)
 			end,
 			settings = {
 				{ type = "header", name = T("Darstellung", "Look"), id = "look" },
+				(SEM.StyleSpecs and SEM:StyleSpecs("SexyQuestHelper")[1]) or { type = "none" },
+				(SEM.StyleSpecs and SEM:StyleSpecs("SexyQuestHelper")[2]) or { type = "none" },
+				{ type = "divider", name = T("Inhalt", "Content") },
 				{ type = "check", name = T("Kopfzeile ausblenden", "Hide header"),
 					get = function() return Get("hideHeader", false) end,
 					set = function(v) Cfg().hideHeader = v and true or false; Apply() end },
 				{ type = "check", name = T("Entfernung zeigen", "Show distance"),
 					get = function() return Get("showDist", true) end,
 					set = function(v) Cfg().showDist = v and true or false; Apply() end },
+				{ type = "check", name = T("Nach Quests gruppieren", "Group by quest"),
+					get = function() return Get("groupByQuest", true) end,
+					relayout = true,
+					set = function(v) Cfg().groupByQuest = v and true or false; Apply() end },
+				{ type = "check", name = T("Zähler zeigen", "Show the counter"),
+					get = function() return Get("showCount", true) end,
+					set = function(v) Cfg().showCount = v and true or false; Apply() end },
+				{ type = "check", name = T("Kompakter Modus", "Compact mode"), relayout = true,
+					tooltip = T("Kompakt: die Monster als Raster aus Symbolen (Zähler im Symbol). Sonst eine Liste: je Monster eine Zeile mit Bild, Name und Zähler.",
+						"Compact: the mobs as a grid of icons (counter inside the icon). Otherwise a list: one row per mob with picture, name and counter."),
+					get = function() return Get("compact", false) end,
+					set = function(v) Cfg().compact = v and true or false; Apply() end },
+				{ type = "check", name = T("Nur das erste Monster je Quest (Mittelklick klappt auf)", "Only the first mob per quest (middle click expands)"),
+					tooltip = T("Jede Quest zeigt nur ein Monster: das erste in der Nähe, sonst das erste. Ein Klick visiert es an, „+N“ zeigt, wie viele weitere es gibt, ein Mittelklick klappt sie auf und wieder zu. Gilt in der Liste und im kompakten Modus.",
+						"Every quest shows one mob only: the first one nearby, else the first one. A click targets it, \"+N\" shows how many more there are, a middle click expands and collapses them. Applies to the list and to compact mode."),
+					get = function() return Get("compactFirst", true) end,
+					set = function(v) Cfg().compactFirst = v and true or false; Apply() end },
 				{ type = "check", name = T("Bewegte 3D-Modelle statt Standbildern", "Moving 3D models instead of still pictures"),
 					get = function() return Get("animatedAvatar", false) end,
 					set = function(v)
@@ -1237,28 +1465,7 @@ ev:SetScript("OnEvent", function(_, event)
 						for _, row in ipairs(rows) do row.portraitId = nil end   -- Modelle neu laden, damit die Wahl gleich greift
 						Apply()
 					end },
-				{ type = "check", name = T("Kompakter Modus", "Compact mode"),
-					get = function() return Get("compact", false) end,
-					set = function(v) Cfg().compact = v and true or false; Apply() end },
-				{ type = "slider", name = T("Maximale Höhe", "Maximum height"), min = 120, max = 800, step = 20,
-					get = function() return Get("maxHeight", 360) end,
-					set = function(v) Cfg().maxHeight = v; Apply() end,
-					format = function(v) return v .. " px" end },
-				{ type = "check", name = T("Nach Quests gruppieren", "Group by quest"),
-					get = function() return Get("groupByQuest", true) end,
-					relayout = true,
-					set = function(v) Cfg().groupByQuest = v and true or false; Apply() end },
-				{ type = "slider", name = T("Abstand unter der Gruppenzeile", "Space below the group row"), min = 0, max = 16, step = 1,
-					hidden = function() return not Get("groupByQuest", true) end,
-					get = function() return Get("headGap", 6) end,
-					set = function(v) Cfg().headGap = v; Apply() end,
-					format = function(v) return v .. " px" end },
-				{ type = "check", name = T("Nur Quests in Reichweite von „Quests in der Nähe“", "Only quests within the range of \"Quests nearby\""),
-					get = function() return Get("limitRange", true) end,
-					set = function(v) Cfg().limitRange = v and true or false; Apply() end },
-				{ type = "slider", name = T("Maximale Symbole pro Quest", "Maximum icons per quest"), min = 2, max = 16, step = 1,
-					get = function() return Get("maxPerQuest", 6) end,
-					set = function(v) Cfg().maxPerQuest = v; Apply() end },
+				{ type = "divider", name = T("Größe und Abstände", "Size and spacing") },
 				{ type = "slider", name = T("Symbolgröße", "Icon size"), min = 28, max = 72, step = 2,
 					get = function() return Get("iconSize", 28) end,
 					set = function(v) Cfg().iconSize = v; Apply() end,
@@ -1268,23 +1475,38 @@ ev:SetScript("OnEvent", function(_, event)
 					set = function(v) Cfg().width = v; Apply() end,
 					format = function(v) return v == 0 and T("Automatisch", "Automatic") or (v .. " px") end },
 				{ type = "slider", name = T("Symbole pro Zeile", "Icons per row"), min = 2, max = 10, step = 1,
+					hidden = function() return not Get("compact", false) end,   -- nur das Raster im kompakten Modus; normal ist eine Liste
 					get = function() return Get("perRow", 6) end,
 					set = function(v) Cfg().perRow = v; Apply() end },
 				{ type = "slider", name = T("Abstand der Symbole", "Icon spacing"), min = 0, max = 16, step = 1,
 					get = function() return Get("gap", 6) end,
 					set = function(v) Cfg().gap = v; Apply() end,
 					format = function(v) return v .. " px" end },
+				{ type = "slider", name = T("Abstand unter der Gruppenzeile", "Space below the group row"), min = 0, max = 16, step = 1,
+					hidden = function() return not Get("groupByQuest", true) end,
+					get = function() return Get("headGap", 6) end,
+					set = function(v) Cfg().headGap = v; Apply() end,
+					format = function(v) return v .. " px" end },
+				{ type = "slider", name = T("Maximale Höhe", "Maximum height"), min = 120, max = 800, step = 20,
+					get = function() return Get("maxHeight", 360) end,
+					set = function(v) Cfg().maxHeight = v; Apply() end,
+					format = function(v) return v .. " px" end },
+				{ type = "divider", name = T("Farben und Hintergrund", "Colors and background") },
 				{ type = "slider", name = T("Deckkraft des Fensters", "Window opacity"), min = 30, max = 100, step = 2,
+					hidden = SEM.StyleHidden and SEM:StyleHidden("SexyQuestHelper") or nil,
 					get = function() return math.floor(Get("opacity", ui.BG[4] or 0.96) * 100 + 0.5) end,
 					set = function(v) Cfg().opacity = v / 100; Apply() end,
 					format = function(v) return v .. " %" end },
-				{ type = "check", name = T("Zähler zeigen", "Show the counter"),
-					get = function() return Get("showCount", true) end,
-					set = function(v) Cfg().showCount = v and true or false; Apply() end },
 				{ type = "color", name = T("Farbe des Zählers", "Counter color"),
 					get = function() local c = Get("countColor", nil) or { r = 0.94, g = 0.75, b = 0.29 }; return c.r, c.g, c.b, 1 end,
 					set = function(r, g, b) Cfg().countColor = { r = r, g = g, b = b }; Apply() end },
-				{ type = "header", name = T("Verhalten", "Behavior"), id = "targets" },
+				{ type = "header", name = T("Verhalten", "Behavior"), id = "targets", behavior = true },
+				{ type = "check", name = T("Nur Quests in Reichweite von „Quests in der Nähe“", "Only quests within the range of \"Quests nearby\""),
+					get = function() return Get("limitRange", true) end,
+					set = function(v) Cfg().limitRange = v and true or false; Apply() end },
+				{ type = "slider", name = T("Maximale Symbole pro Quest", "Maximum icons per quest"), min = 2, max = 16, step = 1,
+					get = function() return Get("maxPerQuest", 6) end,
+					set = function(v) Cfg().maxPerQuest = v; Apply() end },
 				{ type = "check", name = T("Fenster einschalten", "Turn the window on"),
 					get = function() return Get("enabled", true) end,
 					set = function(v) Cfg().enabled = v and true or false; Apply() end },
@@ -1320,7 +1542,7 @@ ev:SetScript("OnEvent", function(_, event)
 				{ type = "check", name = T("Nur Quests dieses Gebiets", "Only quests of this zone"),
 					get = function() return Get("zoneOnly", true) end,
 					set = function(v) Cfg().zoneOnly = v and true or false; Apply() end },
-				{ type = "header", name = "Hotkeys", id = "keys" },
+				{ type = "header", name = "Hotkeys", id = "keys", behavior = true },
 				HK.Row(1), HK.Row(2), HK.Row(3), HK.Row(4), HK.Row(5),
 			},
 		})

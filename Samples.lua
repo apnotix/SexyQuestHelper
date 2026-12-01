@@ -403,7 +403,10 @@ local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike)
 			g.barBg:SetShown(bars)
 			g.bar:SetShown(bars)
 			g.bar:SetWidth(math.max(1, (rowWidth - GOAL_TEXT_X - 8) * (goal.frac or 0)))
-			if goal.done then g.bar:SetColorTexture(0.30, 0.76, 0.42, 1) else g.bar:SetColorTexture(0.94, 0.75, 0.29, 1) end
+			local br, bgc, bb = 0.94, 0.75, 0.29
+			if goal.done then br, bgc, bb = 0.30, 0.76, 0.42 end
+			local SEMb = LibStub("SexyEditMode-1.0", true)
+			if SEMb and SEMb.PaintBar then SEMb:PaintBar(g.bar, br, bgc, bb, 1, "SexyQuestHelper") else g.bar:SetColorTexture(br, bgc, bb, 1) end
 		else
 			HidePill(g.pill)
 			g.barBg:Hide()
@@ -529,7 +532,8 @@ function S.main(host, c)
 	parts[#parts + 1] = { name = "SexyQuestHelper", x = 0, y = 0, w = WIDTH, h = H, jump = "_pos" }
 	parts[#parts + 1] = { name = T("Deckkraft der Fenster", "Window opacity"), x = 0, y = 0, w = 6, h = H, jump = T("Deckkraft der Fenster", "Window opacity") }
 	parts[#parts + 1] = { name = T("Breite der Fenster", "Width of the windows"), x = WIDTH - 6, y = 0, w = 6, h = H, jump = T("Breite der Fenster", "Width of the windows") }
-	parts[#parts + 1] = { name = T("Kopfzeile", "Header"), x = 0, y = 0, w = WIDTH, h = head, jump = T("Kopfzeile ausblenden", "Hide header") }
+	parts[#parts + 1] = { name = T("Kopfzeile", "Header"), x = 0, y = 0, w = WIDTH, h = head, jump = T("Kopfzeile ausblenden", "Hide header"),
+		also = { T("Gebiet im Titel ausblenden", "Hide the zone in the title") } }
 	if not cfg.hideHeaderMain then
 		parts[#parts + 1] = { name = T("Höhe der Titelleiste", "Height of the title band"), x = 0, y = head - 5, w = WIDTH, h = 5, jump = T("Höhe der Titelleiste", "Height of the title band") }
 		parts[#parts + 1] = { name = T("Knöpfe", "Buttons"), x = WIDTH - 30, y = 0, w = 30, h = head, jump = T("Knöpfe in der Titelleiste zeigen", "Show the buttons in the title band") }
@@ -594,7 +598,7 @@ function S.help(host, c)
 	local entries = {
 		{ kind = "header", name = "Testmate", class = "MAGE", count = 2 },
 		{ kind = "quest", title = T("Wölfe im Wald", "Wolves in the woods"), pct = 60,
-			goals = { { name = T("Wölfe getötet", "Wolves slain"), count = "5/8", frac = 5 / 8, itemIcon = "Interface/Icons/INV_Sword_04" }, { name = T("Fell gesammelt", "Pelt collected"), count = "1/1", frac = 1, done = true, itemIcon = "Interface\Icons\INV_Misc_Pelt_Wolf_01" } } },
+			goals = { { name = T("Wölfe getötet", "Wolves slain"), count = "5/8", frac = 5 / 8, itemIcon = "Interface/Icons/INV_Sword_04" }, { name = T("Fell gesammelt", "Pelt collected"), count = "1/1", frac = 1, done = true, itemIcon = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01" } } },
 		{ kind = "quest", title = T("Der verlorene Beutel", "The lost pouch"), pct = 100, ready = true,
 			goals = { { name = T("Beutel gefunden", "Pouch found"), count = "1/1", frac = 1, done = true } } },
 		-- zweiter Mitspieler: erst damit ist der Abstand der Karten zu sehen
@@ -710,7 +714,7 @@ function S.help(host, c)
 				for _, goal in ipairs(w.rows[i].goals) do
 					local bx, by, bw, bh = Measure(w, goal.barBg)
 					if bx then
-						parts[#parts + 1] = { name = T("Fortschrittsbalken", "Progress bar"), x = bx, y = by - 3, w = bw, h = bh + 6, jump = T("Fortschrittsbalken der Ziele zeigen", "Show the progress bars of the goals") }
+						parts[#parts + 1] = { name = T("Fortschrittsbalken", "Progress bar"), x = bx, y = by - 3, w = bw, h = bh + 6, jump = T("Fortschrittsbalken der Ziele zeigen", "Show the progress bars of the goals"), also = { T("Höhe der Fortschrittsbalken", "Height of the progress bars") } }
 					elseif goal:IsShown() then
 						failed = true
 					end
@@ -864,7 +868,15 @@ function S.near(host, c)
 		else
 			row.fs:SetPoint("RIGHT", row, "RIGHT", -(8 + ((qw > 0) and (qw + 4) or 0)), 0)
 		end
-		local gh = RenderGoals(row, e.goals, NEAR_ROW_H - 2, contentW, cfg.showBars ~= false, cfg.barH, cfg, true)
+		-- wie im echten Fenster: erledigte Ziele ausgeblendet oder durchgestrichen (Option)
+		local goals = e.goals
+		if cfg.nearHideDone then
+			goals = {}
+			for _, goal in ipairs(e.goals) do
+				if not goal.done then goals[#goals + 1] = goal end
+			end
+		end
+		local gh = RenderGoals(row, goals, NEAR_ROW_H - 2, contentW, cfg.showBars ~= false, cfg.barH, cfg, true)
 		local h = NEAR_ROW_H + ((gh > 0) and (4 + gh) or 0) + 4
 		row:SetHeight(h)
 		row:Show()
@@ -903,7 +915,8 @@ function S.near(host, c)
 		{ name = T("Deckkraft der Fenster", "Window opacity"), x = 0, y = 0, w = 6, h = H, jump = T("Deckkraft der Fenster", "Window opacity") },
 		{ name = T("Breite der Fenster", "Width of the windows"), x = WIDTH - 6, y = 0, w = 6, h = H, jump = T("Breite der Fenster", "Width of the windows") },
 		{ name = T("Kopfzeile", "Header"), x = 0, y = 0, w = WIDTH, h = band, jump = T("Kopfzeile ausblenden", "Hide header") },
-		{ name = T("Höhe der Liste", "List height"), x = 4, y = head + viewH, w = WIDTH - 8, h = 10, jump = T("Größte Höhe der Liste (darüber scrollen)", "Largest list height (scroll beyond)") },
+		{ name = T("Höhe der Liste", "List height"), x = 4, y = head + viewH, w = WIDTH - 8, h = 10, jump = T("Größte Höhe der Liste (darüber scrollen)", "Largest list height (scroll beyond)"),
+			also = { T("Scrollbalken zeigen", "Show the scroll bar") } },
 	}
 	if not cfg.hideHeaderNear then
 		parts[#parts + 1] = { name = T("Höhe der Titelleiste", "Height of the title band"), x = 0, y = band - 5, w = WIDTH, h = 5, jump = T("Höhe der Titelleiste", "Height of the title band") }
@@ -922,7 +935,8 @@ function S.near(host, c)
 		if row and row:IsShown() then
 			local rx, rtop, rw, rh = Measure(w, row)
 			if rx and rtop >= head and rtop + NEAR_ROW_H <= head + viewH then
-				parts[#parts + 1] = { name = T("Zeilenhöhe", "Row height"), x = rx, y = rtop, w = rw, h = NEAR_ROW_H, jump = T("Zeilenhöhe", "Row height") }
+				parts[#parts + 1] = { name = T("Zeilenhöhe", "Row height"), x = rx, y = rtop, w = rw, h = NEAR_ROW_H, jump = T("Zeilenhöhe", "Row height"),
+					also = { T("Erledigte Ziele ausblenden (sonst durchgestrichen)", "Hide finished goals (else struck through)") } }
 				if cfg.showAccent ~= false then
 					parts[#parts + 1] = { name = T("Farbstreifen", "Stripe"), x = rx, y = rtop, w = math.max(cfg.accentW or 3, 4), h = NEAR_ROW_H * 0.6, jump = T("Farbstreifen links zeigen", "Show the colored stripe on the left") }
 					parts[#parts + 1] = { name = T("Breite", "Width"), x = rx, y = rtop + NEAR_ROW_H * 0.6, w = math.max(cfg.accentW or 3, 4), h = NEAR_ROW_H * 0.4, jump = T("Breite des Farbstreifens", "Width of the colored stripe") }
@@ -947,7 +961,7 @@ function S.near(host, c)
 				for _, goal in ipairs(row.goals) do
 					local bx, by, bw, bh = Measure(w, goal.barBg)
 					if bx and by + bh <= head + viewH then
-						parts[#parts + 1] = { name = T("Fortschrittsbalken", "Progress bar"), x = bx, y = by - 3, w = bw, h = bh + 6, jump = T("Fortschrittsbalken der Ziele zeigen", "Show the progress bars of the goals") }
+						parts[#parts + 1] = { name = T("Fortschrittsbalken", "Progress bar"), x = bx, y = by - 3, w = bw, h = bh + 6, jump = T("Fortschrittsbalken der Ziele zeigen", "Show the progress bars of the goals"), also = { T("Höhe der Fortschrittsbalken", "Height of the progress bars") } }
 					elseif goal:IsShown() and not bx then
 						failed = true
 					end
@@ -1010,12 +1024,16 @@ function S.targets(host, c)
 	local st = api.Sample()
 	local T = st.T
 	local db = SexyQuestHelperDB and SexyQuestHelperDB.targets or {}
-	local hide = (db.hideHeader or db.compact) and true or false   -- kompakt: keine Kopfzeile
+	local hide = db.hideHeader and true or false   -- kompakt ändert nur die Symbole, die Kopfzeile bleibt
 
 	local HEAD, PAD = 28, 8
 	local size, perRow, gap = db.iconSize or 28, db.perRow or 6, db.gap or 6
 	local opacity = db.opacity or ui.BG[4] or 0.96
 	local showCount = db.showCount ~= false
+	-- gemeinsamer Stil (wie im Fenster, QuestTargets.lua): Rahmen, Hintergrund, Deckkraft, Icon-Rahmen
+	local style = SEM.StyleOn and SEM:StyleOn("SexyQuestHelper") and SEM:GetStyle() or nil
+	if style then opacity = style.opacity end
+
 	local cc = db.countColor or { r = 0.94, g = 0.75, b = 0.29 }
 
 	if not c.win then
@@ -1027,7 +1045,7 @@ function S.targets(host, c)
 		w.band:SetPoint("TOPRIGHT", -3, -3)
 		w.band:SetHeight(HEAD - 3)
 		w.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], ui.BAND[4] or 1)
-		w.title = ui.Text(w, "GameFontNormal", 14)
+		w.title = w:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
 		w.title:SetPoint("LEFT", w.band, "LEFT", 8, 0)
 		w.title:SetTextColor(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3])
 		w.title:SetText(T("Quest-Aktionen", "Quest actions"))
@@ -1037,12 +1055,21 @@ function S.targets(host, c)
 	local w = c.win
 	w.band:SetShown(not hide)
 	w.title:SetShown(not hide)
-	w:SetBackdropColor(ui.BG[1], ui.BG[2], ui.BG[3], opacity)
+	if style then
+		w:SetBackdrop(style.backdrop)
+		w.styled = true
+	elseif w.styled then
+		ui.Backdrop(w, ui.BG, ui.EDGE)
+		w.styled = nil
+	end
+	local bgc, edgec = style and style.bg or ui.BG, style and style.borderColor or ui.EDGE
+	w:SetBackdropColor(bgc[1], bgc[2], bgc[3], opacity)
+	w:SetBackdropBorderColor(edgec[1], edgec[2], edgec[3], edgec[4] or 1)
 	w.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], opacity)
 
 	local compact = db.compact and true or false
-	local groupBy = db.groupByQuest ~= false and not compact and true or false
-	if compact then hide = true; gap = math.min(gap, 3) end
+	local groupBy = db.groupByQuest ~= false and true or false
+	if compact then gap = math.min(gap, 3) end
 	local HEAD_H, SEC_GAP = 22, 8
 	local headGap = db.headGap or 6
 	-- Gruppenzeile wie in SexyHarvester: dunkles Band über die Breite, links das Etikett (Badge) mit dem Questnamen
@@ -1057,11 +1084,46 @@ function S.targets(host, c)
 		{ name = T("Drittes Monster", "Third mob"), have = 5, need = 5, quest = T("Andere Quest", "Other quest") },
 		{ name = T("Quest-Gegenstand", "Quest item"), have = 0, need = 0, quest = T("Andere Quest", "Other quest"), icon = 134414 },
 	}
+	-- "nur das erste Monster je Quest" (Liste und kompakt): je Quest das erste Monster, "+N" für die übrigen (Gegenstände bleiben)
+	if db.compactFirst ~= false then
+		local kept, rep, more = {}, {}, {}
+		for _, g in ipairs(list) do
+			if g.icon then
+				kept[#kept + 1] = g
+			elseif not rep[g.quest] then
+				rep[g.quest] = g
+				kept[#kept + 1] = g
+			else
+				more[rep[g.quest]] = (more[rep[g.quest]] or 0) + 1
+			end
+		end
+		for g, n in pairs(more) do g.more = n end
+		list = kept
+	end
 	local head = hide and 4 or HEAD
 	local fixedW = db.width or 200
 	if fixedW > 0 then fixedW = math.max(120, fixedW) end
 	local perRowEff = fixedW > 0 and math.max(1, math.floor((fixedW - 2 * PAD + gap) / (size + gap))) or perRow
-	local cell = size + ((showCount and not compact) and 15 or 0)
+	-- normal: Liste (je Monster eine Zeile mit Bild, Name, Zähler), kompakt: Raster
+	local listMode = not compact
+	if listMode then perRowEff = 1 end
+	local cell = size + ((showCount and not compact and not listMode) and 15 or 0)
+	local maxNameW, maxCountW = 0, 0
+	if listMode then
+		w.measure = w.measure or w:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
+		w.measureCount = w.measureCount or w:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+		w.measure:Hide()
+		w.measureCount:Hide()
+		for _, g in ipairs(list) do
+			w.measure:SetText(g.name)
+			maxNameW = math.max(maxNameW, w.measure:GetStringWidth())
+			if showCount and g.need > 0 then
+				w.measureCount:SetText(g.have .. "/" .. g.need)
+				maxCountW = math.max(maxCountW, w.measureCount:GetStringWidth())
+			end
+		end
+	end
+	local listW = math.ceil(2 * PAD + size + 6 + maxNameW + (maxCountW > 0 and (8 + maxCountW) or 0))
 
 	-- Abschnitte wie im echten Fenster: bei "Nach Quests gruppieren" je Quest eine Überschrift
 	local sections, byKey = {}, {}
@@ -1091,7 +1153,7 @@ function S.targets(host, c)
 		y = y + lines * cell + (lines - 1) * gap + SEC_GAP
 	end
 	local n = idx
-	local W = fixedW > 0 and fixedW or math.max(2 * PAD + maxCols * size + (maxCols - 1) * gap, hide and 0 or 130)
+	local W = fixedW > 0 and fixedW or (listMode and math.max(listW, hide and 0 or 160)) or math.max(2 * PAD + maxCols * size + (maxCols - 1) * gap, hide and 0 or 130)
 	local H = math.max(head + 4, y - SEC_GAP) + PAD
 
 	w.heads = w.heads or {}
@@ -1105,14 +1167,14 @@ function S.targets(host, c)
 			hf.pill = hf:CreateTexture(nil, "ARTWORK")
 			hf.pill:SetPoint("LEFT", hf, "LEFT", 6, 0)
 			hf.pill:SetHeight(16)
-			hf.label = ui.Text(hf, "GameFontHighlightSmall", 12)
+			hf.label = hf:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			hf.label:SetPoint("CENTER", hf.pill, "CENTER")
 			hf.label:SetWordWrap(false)
 			hf.distBg = hf:CreateTexture(nil, "ARTWORK")
 			hf.distBg:SetHeight(16)
 			hf.distBg:SetPoint("RIGHT", hf, "RIGHT", -6, 0)
 			hf.distBg:SetColorTexture(0.078, 0.157, 0.227, 1)
-			hf.distText = ui.Text(hf, "GameFontHighlightSmall", 11)
+			hf.distText = hf:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			hf.distText:SetPoint("CENTER", hf.distBg, "CENTER")
 			hf.distText:SetTextColor(0.53, 0.8, 1)
 			w.heads[i] = hf
@@ -1165,8 +1227,18 @@ function S.targets(host, c)
 			ic.over = CreateFrame("Frame", nil, ic)
 			ic.over:SetAllPoints()
 			ic.over:SetFrameLevel(ic:GetFrameLevel() + 5)
-			ic.count = ui.Text(ic.over, "GameFontHighlightSmall", 12)
+			ic.count = ic.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			ic.count:SetPoint("TOP", ic, "BOTTOM", 0, -2)
+			ic.moreBg = ic.over:CreateTexture(nil, "BACKGROUND")
+			ic.moreBg:SetColorTexture(0.078, 0.157, 0.227, 0.9)
+			ic.more = ic.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+			ic.more:SetPoint("TOPRIGHT", ic, "TOPRIGHT", -2, -2)
+			ic.more:SetTextColor(0.53, 0.8, 1)
+			ic.moreBg:SetPoint("TOPLEFT", ic.more, "TOPLEFT", -2, 1)
+			ic.moreBg:SetPoint("BOTTOMRIGHT", ic.more, "BOTTOMRIGHT", 2, -1)
+			ic.label = ic.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
+			ic.label:SetJustifyH("LEFT")
+			ic.label:SetWordWrap(false)
 			w.icons[i] = ic
 		end
 		ic.icon:SetShown(g.icon ~= nil)
@@ -1177,9 +1249,34 @@ function S.targets(host, c)
 		ic:SetSize(size, size)
 		ic.count:SetShown(showCount and g.need > 0)
 		ic.count:ClearAllPoints()
-		if compact then ic.count:SetPoint("BOTTOMRIGHT", ic, "BOTTOMRIGHT", -3, 3) else ic.count:SetPoint("TOP", ic, "BOTTOM", 0, -2) end
+		if compact then
+			ic.count:SetPoint("BOTTOMRIGHT", ic, "BOTTOMRIGHT", -3, 3)
+		elseif listMode then
+			ic.count:SetPoint("RIGHT", w, "TOPRIGHT", -PAD, -(p.y + size / 2))   -- hinten in der Zeile
+		else
+			ic.count:SetPoint("TOP", ic, "BOTTOM", 0, -2)
+		end
+		-- Liste: Name hinter dem Bild, bis vor den Zähler
+		ic.label:SetShown(listMode)
+		if listMode then
+			ic.label:ClearAllPoints()
+			ic.label:SetPoint("LEFT", ic, "RIGHT", 6, 0)
+			ic.label:SetPoint("RIGHT", w, "TOPRIGHT", -(PAD + ((showCount and g.need > 0) and (maxCountW + 8) or 0)), -(p.y + size / 2))
+			ic.label:SetText(g.name)
+		end
 		ic.count:SetTextColor(cc.r, cc.g, cc.b)
 		ic.count:SetText(g.have .. "/" .. g.need)
+		ic.more:SetText("+" .. (g.more or 0))
+		ic.more:SetShown((g.more or 0) > 0)
+		ic.moreBg:SetShown((g.more or 0) > 0)
+		-- Icon-Rahmen: gemeinsamer Stil (Farbe, Stärke) oder der eigene
+		local iconStyle = style and style.icon
+		local isz = iconStyle and iconStyle.size or 1
+		local ec = iconStyle and { iconStyle.r, iconStyle.g, iconStyle.b } or ui.EDGE
+		ic.edge:SetColorTexture(ec[1], ec[2], ec[3], isz > 0 and 1 or 0)
+		ic.bg:ClearAllPoints()
+		ic.bg:SetPoint("TOPLEFT", isz, -isz)
+		ic.bg:SetPoint("BOTTOMRIGHT", -isz, isz)
 		ic:Show()
 	end
 	for i = n + 1, #w.icons do w.icons[i]:Hide() end
@@ -1190,6 +1287,7 @@ function S.targets(host, c)
 		{ name = T("Deckkraft des Fensters", "Window opacity"), x = 0, y = 0, w = 5, h = H, jump = T("Deckkraft des Fensters", "Window opacity") },
 		{ name = T("Breite", "Width"), x = W - 5, y = 0, w = 5, h = H, jump = T("Breite", "Width") },
 		{ name = T("Kopfzeile", "Header"), x = 0, y = 0, w = W, h = head, jump = T("Kopfzeile ausblenden", "Hide header") },
+		{ name = T("Maximale Höhe", "Maximum height"), x = 0, y = H - 5, w = W, h = 5, jump = T("Maximale Höhe", "Maximum height") },
 	}
 	for _, h in ipairs(heads) do
 		parts[#parts + 1] = { name = T("Nach Quests gruppieren", "Group by quest"), x = 4, y = h.y, w = W - 8, h = HEAD_H, jump = T("Nach Quests gruppieren", "Group by quest") }
@@ -1201,7 +1299,10 @@ function S.targets(host, c)
 		parts[#parts + 1] = { name = T("Abstand unter der Gruppenzeile", "Space below the group row"), x = 4, y = h.y + HEAD_H, w = W - 8, h = math.max(headGap, 4), jump = T("Abstand unter der Gruppenzeile", "Space below the group row") }
 	end
 	for _, p in ipairs(pos) do
-		parts[#parts + 1] = { name = T("Symbolgröße", "Icon size"), x = p.x, y = p.y, w = size, h = size, jump = T("Symbolgröße", "Icon size") }
+		parts[#parts + 1] = { name = T("Symbolgröße", "Icon size"), x = p.x, y = p.y, w = size, h = size, jump = T("Symbolgröße", "Icon size"),
+			also = { T("Bewegte 3D-Modelle statt Standbildern", "Moving 3D models instead of still pictures"), T("Kompakter Modus", "Compact mode"),
+				T("Nur das erste Monster je Quest (Mittelklick klappt auf)", "Only the first mob per quest (middle click expands)"),
+				T("Abstand der Symbole", "Icon spacing") } }
 		if showCount then
 			local cy = compact and (p.y + size - 15) or (p.y + size)
 			parts[#parts + 1] = { name = T("Zähler", "Counter"), x = p.x, y = cy, w = size / 2, h = 15, jump = T("Zähler zeigen", "Show the counter") }

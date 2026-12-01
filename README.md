@@ -24,7 +24,7 @@ Vergleicht die Quests deines aktuellen Gebiets mit allen Gruppenmitgliedern, die
 - 🏷️ **Tooltip und Klick:** Fahr über eine Quest für den Tooltip. Ein Klick öffnet sie im Questlog, Shift-Klick schreibt den Link in den Chat.
 - 🗺️ **Gebietsbezogen:** Verglichen werden nur Quests deines aktuellen Gebiets. Das Gebiet steht als Badge im Titelband. Der Vergleich nutzt die Karten-ID statt des Namens und klappt deshalb auch zwischen Clients in verschiedenen Sprachen.
 - 🔄 **Versionen im Blick:** `/sqh version` zeigt, wer welche Addon-Version nutzt und ob sie aktuell ist.
-- 🎨 **Einheitlicher Look:** dunkelbraune Fläche, Goldrand, Titelband mit Gebiets-Badge. Schrift: **Marcellus** für den Titel, **Inter** für den übrigen Text (mitgeliefert, SIL Open Font License).
+- 🎨 **Einheitlicher Look:** dunkelbraune Fläche, Goldrand, Titelband mit Gebiets-Badge. Schrift: **Morpheus** (Spielschrift) für den Titel, **Inter** für den übrigen Text (mitgeliefert, SIL Open Font License).
 - 🤝 **Mitspielern helfen:** Ein zweites Fenster zeigt Quests, die du schon erledigt (oder nur noch abzugeben) hast und ein Mitglied noch hat, samt seinem Fortschritt (einzelne Ziele und Prozent). Klick auf den Namen flüstert (links) oder visiert an (rechts). Optional: Im Edit Mode einschalten, dann öffnet es sich von selbst; `/sqh help` schaltet es auch ohne um.
 - 📍 **Quests in der Nähe:** Ein drittes Fenster listet deine offenen Quests, deren Ziele im Umkreis liegen (Standard 60 m, einstellbar), mit einzelnen Zielen und Entfernung. Die Zielorte kommen aus dem Addon **QuestieDB** (Kreaturen, Objekte, Gegenstände über ihre Droppquellen, Erkundungsgebiete). Zusätzlich lernt das Addon beim Spielen: Steigt der Fortschritt einer Quest (zum Beispiel nach dem ersten Kill), gilt deine Position als Bereich dieser Quest. So funktioniert es auch ohne QuestieDB. Optional, im Edit Mode einschaltbar, `/sqh near` schaltet es um. Quests, die überall auftauchen (z. B. die Seiten der „Grünen Hügel des Schlingendorntals“, die von fast jedem Gegner fallen), blendest du per Rechtsklick aus; die Liste der ausgeblendeten Quests mit „Einblenden“ öffnet der Knopf „Ausgeblendet: N“ oben im Fenster, sie steht auch im Edit Mode-Dialog, alternativ `/sqh hidden` und `/sqh show <ID|all>`. Das Ausblenden per Rechtsklick geht auch im Hauptfenster und in „Mitspielern helfen“ (eine gemeinsame Liste für alle Fenster). Rechts neben jedem Ziel, direkt vor deinem eigenen Stand, zeigen kleine Etiketten mit Klassensymbol den Stand deiner Gruppenmitglieder mit dem Addon (z. B. „3/8“ oder ein Haken, Maus darüber zeigt den Namen), Mitglieder ohne Addon erscheinen grau mit „?“ (abschaltbar im Edit Mode). Ab einer einstellbaren Höhe (Standard 400 px) scrollt die Liste mit dem Mausrad.
 - ⚙️ **Einstellbar im Edit Mode:** Verzögerung bis zum Erscheinen, automatisch schließen, Ton, Gebiet im Titel ausblenden.
@@ -36,6 +36,11 @@ Vergleicht die Quests deines aktuellen Gebiets mit allen Gruppenmitgliedern, die
 ## 🔧 So funktioniert es
 
 Jeder Spieler mit dem Addon schickt die Quest-IDs seines Gebiets per unsichtbarer Addon-Nachricht an die Gruppe. Jeder Client vergleicht seine Liste mit den empfangenen. Zusätzlich melden sich die Spieler gegenseitig, welche Quests aus der Liste des anderen sie schon abgegeben haben oder nicht annehmen können. Mitglieder ohne das Addon lassen sich nicht vergleichen, `/sqh version` zeigt sie als „kein Addon / keine Daten“.
+
+---
+
+## 🎨 Gemeinsamer Stil
+Mit dem Haken **„Gemeinsamen Stil nutzen (SexyEditMode)“** oben in der Darstellung kommen Schriften, Titelgröße, Balkentextur, Fensterrahmen, Rand- und Hintergrundfarbe und Deckkraft der drei Fenster aus SexyEditMode (/sem › SexyEditMode › Gemeinsamer Stil). Die Schriftgröße des Inhalts bleibt die eigene. Die eigenen Optionen für den Rest sind dann ausgeblendet und gelten wieder, sobald der Haken aus ist.
 
 ---
 
