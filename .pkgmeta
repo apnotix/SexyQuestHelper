@@ -12,3 +12,4 @@ ignore:
   - curseforge
   - README.md
   - README.en.md
+  - tools

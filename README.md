@@ -27,6 +27,14 @@ Vergleicht die Quests deines aktuellen Gebiets mit allen Gruppenmitgliedern, die
 - 🎨 **Einheitlicher Look:** dunkelbraune Fläche, Goldrand, Titelband mit Gebiets-Badge. Schrift: **Morpheus** (Spielschrift) für den Titel, **Inter** für den übrigen Text (mitgeliefert, SIL Open Font License).
 - 🤝 **Mitspielern helfen:** Ein zweites Fenster zeigt Quests, die du schon erledigt (oder nur noch abzugeben) hast und ein Mitglied noch hat, samt seinem Fortschritt (einzelne Ziele und Prozent). Klick auf den Namen flüstert (links) oder visiert an (rechts). Optional: Im Edit Mode einschalten, dann öffnet es sich von selbst; `/sqh help` schaltet es auch ohne um.
 - 📍 **Quests in der Nähe:** Ein drittes Fenster listet deine offenen Quests, deren Ziele im Umkreis liegen (Standard 60 m, einstellbar), mit einzelnen Zielen und Entfernung. Die Zielorte kommen aus dem Addon **QuestieDB** (Kreaturen, Objekte, Gegenstände über ihre Droppquellen, Erkundungsgebiete). Zusätzlich lernt das Addon beim Spielen: Steigt der Fortschritt einer Quest (zum Beispiel nach dem ersten Kill), gilt deine Position als Bereich dieser Quest. So funktioniert es auch ohne QuestieDB. Optional, im Edit Mode einschaltbar, `/sqh near` schaltet es um. Quests, die überall auftauchen (z. B. die Seiten der „Grünen Hügel des Schlingendorntals“, die von fast jedem Gegner fallen), blendest du per Rechtsklick aus; die Liste der ausgeblendeten Quests mit „Einblenden“ öffnet der Knopf „Ausgeblendet: N“ oben im Fenster, sie steht auch im Edit Mode-Dialog, alternativ `/sqh hidden` und `/sqh show <ID|all>`. Das Ausblenden per Rechtsklick geht auch im Hauptfenster und in „Mitspielern helfen“ (eine gemeinsame Liste für alle Fenster). Rechts neben jedem Ziel, direkt vor deinem eigenen Stand, zeigen kleine Etiketten mit Klassensymbol den Stand deiner Gruppenmitglieder mit dem Addon (z. B. „3/8“ oder ein Haken, Maus darüber zeigt den Namen), Mitglieder ohne Addon erscheinen grau mit „?“ (abschaltbar im Edit Mode). Ab einer einstellbaren Höhe (Standard 400 px) scrollt die Liste mit dem Mausrad.
+- 🎉 **Alle fertig:** Haben du und alle Mitspieler mit der Quest ein Ziel erledigt, leuchtet seine Zeile in „Quests in der Nähe“ kurz auf; ist die ganze Quest bei allen fertig, meldet es eine Chatzeile. Auf Wunsch mit Ton.
+- ❓ **Abgabe-Hinweis:** Mit QuestieDB erscheint eine fertige Quest in „Quests in der Nähe“, sobald ihr Abgabe-NPC nah ist (150 m): „Abgeben bei …“ mit Entfernung. Der Tooltip einer Quest nennt den Abgabe-NPC.
+- 🧭 **Richtungspfeil:** In „Quests in der Nähe“ zeigt vor jeder Entfernung ein Pfeil zum nächsten Zielort, bei fertigen Quests zum Abgabe-NPC. Er dreht sich mit dir.
+- 🛡️ **Gruppe und Elite:** Gruppen-, Elite- und Dungeonquests tragen ein rotes Etikett („Elite“, „Gruppe 3“) in „Quests in der Nähe“ und im Hauptfenster.
+- 🔗 **Vorquests der Mitspieler:** Im Hauptfenster steht bei einem Mitspieler, welche deiner Quests er noch nicht annehmen kann und welche Vorquest (oder Stufe) ihm fehlt (braucht QuestieDB). Das zählt nicht als Unterschied.
+- 🎲 **Quest-Gegenstände beim Würfeln:** SexyLoot zeigt auf der Würfelkarte, wer den Gegenstand noch für eine Quest braucht („Quest: Anna braucht 2“).
+- 📊 **Quest-Ledger:** ein Fenster wie das Ledger von SexyLoot. Zeitraum (Sitzung, Heute, Gestern, 7 Tage, 30 Tage) und Charakter wählbar, oben abgegebene Quests, Erfahrung, Erfahrung pro Spielstunde und Gold aus Quests. Ansichten: **Verlauf** (Erfahrung je Stunde bzw. Tag, der Anteil aus Quests in Gold, die Zahl der Quests darüber), **Gebiete** und **Quests** (jede abgegebene Quest mit Zeit, Gebiet, Erfahrung und Gold). Öffnen mit `/sqh ledger`, Umschalt-Klick auf den Minimap-Knopf oder über die Seite „Quest-Ledger“; der Tooltip des Minimap-Knopfs zeigt die Sitzung. Dazu gibt es einen **Ledger-Knopf** wie den Entzauber-Knopf von SexyLoot (im Edit Mode platzieren): Klick öffnet das Ledger, Maus darüber zeigt die Sitzung, an der Ecke steht die Zahl der abgegebenen Quests.
+- 🧹 **Aufräumen:** Die Seite „Aufräumen“ (`/sqh cleanup`) listet Quests, die für deine Stufe grau sind, und bricht sie mit zwei Klicks ab.
 - ⚙️ **Einstellbar im Edit Mode:** Verzögerung bis zum Erscheinen, automatisch schließen, Ton, Gebiet im Titel ausblenden.
 - 🛡️ **Teilen im Kampf nicht möglich:** Der Teilen-Knopf ist dann grau und trägt den Hinweis „Kampf“.
 - 🖱️ **Verschiebbar:** Ziehe das Fenster, wohin du willst, oder stelle es im **Edit Mode** ein (Position, Größe 50–200 %, Sichtbarkeit; dort zeigt es Beispieldaten). Die Position wird gespeichert. Schließt du es, kommt es erst bei neuen Unterschieden zurück.
@@ -44,6 +52,10 @@ Mit dem Haken **„Gemeinsamen Stil nutzen (SexyEditMode)“** oben in der Darst
 
 ---
 
+## 🧭 Ersteinrichtung
+
+Nach dem ersten Start öffnet sich ein Fenster mit Kacheln: Questvergleich, Quests in der Nähe, Mitspielern helfen und Quest-Aktionen mit ihrer Vorschau (Klick = ein/aus) und die Markierungen in der Welt (beides, Questgeber, Gebiet, aus). Mit `/sem setup SexyQuestHelper` kommst du jederzeit zurück.
+
 ## 📥 Installation
 
 1. Ordner `SexyQuestHelper` in dein `Interface/AddOns`-Verzeichnis des Forever-Clients kopieren.
@@ -58,6 +70,8 @@ Mit dem Haken **„Gemeinsamen Stil nutzen (SexyEditMode)“** oben in der Darst
 | `/sqh refresh` | Questlog neu einlesen und an die Gruppe senden (auch `/sqh scan`) |
 | `/sqh test` | Simuliertes Gruppenmitglied ein- oder ausschalten, um die Anzeige zu sehen |
 | `/sqh version` | Addon-Version aller Gruppenmitglieder und ob sie aktuell sind (auch `/sqh v`) |
+| `/sqh ledger` | Quest-Ledger öffnen oder schließen (auch `/sqh stats`; `/sqh stats reset` beginnt eine neue Sitzung) |
+| `/sqh cleanup` | Seite „Aufräumen“ öffnen: graue Quests abbrechen |
 | `/sqh check <QuestID>` | Zeigt, ob du die Quest annehmen kannst, samt Vorquest-Daten (braucht QuestieDB) |
 | `/sqh debug` | Diagnose: erkanntes Gebiet, Quests, Zähler der Addon-Nachrichten (`/sqh debug log` listet zusätzlich das Questlog) |
 

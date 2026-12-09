@@ -6,6 +6,9 @@
 -- Gruppe und vergleicht sie mit den empfangenen Listen der anderen.
 
 local ST = {}   -- gemeinsamer Zustand statt vieler einzelner lokaler Variablen (Lua erlaubt höchstens 200 pro Funktion)
+-- MV: Sammeltabelle für Funktionen und Werte statt lokaler Variablen (gleicher Grund); steht hier oben, damit jede Funktion sie sieht
+-- nearTab: Reiter in "Quests in der Nähe" ("active" oder "hidden")
+local MV = { SUM_H = 26, nearTab = "active", NEAR_TAB_H = 32 }
 local PREFIX = "SexyQuestHelper"
 local VERSION = "1.0.37" -- wird vom Release-Workflow zusammen mit ## Version in der .toc angehoben (GetAddOnMetadata fehlt auf Forever)
 ST.versions = {} -- [name] = Addon-Version des Mitglieds
@@ -24,6 +27,7 @@ local DEFAULTS = {
 	autoShare = false,         -- Quests, die ein Mitglied im selben Gebiet nicht hat, automatisch teilen
 	sound = false,             -- Ton beim Erscheinen
 	hideZone = false,          -- Gebiets-Etikett im Titel ausblenden
+	mainAuto = true,           -- Hauptfenster (Questvergleich) geht bei Unterschieden von selbst auf
 	helpAuto = false,          -- zweites Fenster (Mitspielern helfen) einschalten: es geht dann von selbst auf
 	nearEnabled = false,       -- drittes Fenster (Quests in der Naehe) einschalten
 	nearRadius = 60,           -- Reichweite in Yards um eine Zielstelle
@@ -45,7 +49,7 @@ local DEFAULTS = {
 	width = 376,               -- Breite der drei Fenster (Pixel)
 	rowH = 24,                 -- Zeilenhöhe der Quests; Kopfzeilen und Kartenköpfe richten sich danach
 	cardGap = 8,               -- Abstand zwischen den Karten der Mitspieler
-	opacity = 0.96,            -- Deckkraft des Fensterhintergrunds
+	opacity = 1,               -- Deckkraft des Fensterhintergrunds
 	showShare = true,          -- Teilen-Knopf in den Quest-Zeilen (Gruppenabgleich)
 	showPills = true,          -- Etiketten "Dir fehlt" / "Hat nicht" (Gruppenabgleich)
 	showBars = true,           -- Fortschrittsbalken unter den Zielen (Mitspielern helfen, Quests in der Nähe)
@@ -56,6 +60,8 @@ local DEFAULTS = {
 	borderColor = { r = 0.42, g = 0.34, b = 0.15 },    -- Rand der Fenster
 	showAvatar = true,         -- Klassensymbol der Mitspieler
 	avatarSize = 20,
+	maxHeightMain = 500,       -- größte Höhe des Hauptfensters (Pixel); darüber scrollt das Mausrad
+	maxHeightHelp = 400,       -- ... und des Fensters "Mitspielern helfen"
 	showStatus = true,         -- Etiketten der Mitspieler ("3 Unterschiede", "2 Quests")
 	showAccent = true,         -- Farbstreifen links an den Quests (Mitspielern helfen, Quests in der Nähe)
 	accentW = 3,
@@ -67,6 +73,21 @@ local DEFAULTS = {
 	showScroll = true,         -- Scrollbalken in "Quests in der Nähe"
 	glowColor = { r = 0.94, g = 0.75, b = 0.29 },      -- Aufleuchten einer neuen Quest
 	glowAlpha = 0.4,
+	showTags = true,           -- Etiketten für Gruppen-, Elite- und Dungeonquests ("Gruppe 3", "Elite")
+	showLevel = true,          -- "Quests in der Nähe" und "Mitspielern helfen": Questlevel vor dem Titel
+	colorLevel = true,         -- dort: Titel nach Schwierigkeit gefärbt
+	hideBlobs = true,          -- Blizzards eigene Questgebiete (Kreise) auf Karte und Minimap ausblenden
+	minimapAreas = true,       -- ... und auf der Minimap
+	mapAreas = true,           -- Questgebiete als Kreise auf der Weltkarte
+	worldLift = 30,            -- Pixel, um die der Strahl über dem Abgabe-NPC angehoben wird (sonst steckt sein Fuß im Boden)
+	worldColor = { r = 0.35, g = 1, b = 0.5 },   -- Farbe von Strahl und Pfeil über dem Abgabe-NPC
+	worldArrow = true,         -- großer Pfeil über dem Abgabe-NPC in der Welt (setzt einen Wegpunkt, siehe WorldArrow.lua)
+	turnBanner = true,         -- "Quests in der Nähe": die nächste Abgabe als Banner oben, weitere fertige Quests als schlanke Zeile
+	showArrow = true,          -- "Quests in der Nähe": Richtungspfeil zum nächsten Zielort bzw. Abgabe-NPC
+	turnIn = true,             -- "Quests in der Nähe": fertige Quests zeigen, wenn ihr Abgabe-NPC in der Nähe ist
+	allDone = true,            -- Signal, wenn alle in der Gruppe ein Ziel oder eine Quest erledigt haben (Aufleuchten, Chatzeile)
+	allDoneSound = false,      -- dazu ein Ton
+	allDoneSoundKey = "kit:READY_CHECK",
 }
 local cfg = setmetatable({}, { __index = DEFAULTS })
 
@@ -660,15 +681,17 @@ local function FlatButton(parent, text, width, height, r, g, b)
 	btn.text = btn:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	btn.text:SetAllPoints()
 	btn.text:SetText(text)
-	btn.text:SetTextColor(0.91, 0.76, 0.42)
+	btn.text:SetTextColor(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3])
 	btn:RegisterForClicks("LeftButtonUp")
 	if BackdropTemplateMixin then
 		local rim = CreateFrame("Frame", nil, btn, "BackdropTemplate")
 		rim:SetAllPoints(btn)
 		rim:SetFrameLevel(btn:GetFrameLevel() + 2)
 		rim:SetBackdrop({ edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 10 })
-		rim:SetBackdropBorderColor(0.42, 0.34, 0.15, 1)
+		rim:SetBackdropBorderColor(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
+		btn.rim = rim
 	end
+	SEM.Style:Button(btn)   -- Daylight UI übernehmen: Knopf im Look und mit der Animation von Daylight UI
 	return btn
 end
 
@@ -684,24 +707,27 @@ local function CreateHiddenFrame()
 	f:SetScript("OnDragStart", f.StartMoving)
 	f:SetScript("OnDragStop", f.StopMovingOrSizing)
 	f:SetBackdrop({
-		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		bgFile = "Interface\\Buttons\\WHITE8x8",
 		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 		edgeSize = 12,
 		insets = { left = 3, right = 3, top = 3, bottom = 3 },
 	})
-	f:SetBackdropColor(0.08, 0.065, 0.05, 0.96)
-	f:SetBackdropBorderColor(0.42, 0.34, 0.15, 1)
+	f:SetBackdropColor(0.08, 0.065, 0.05, 1)
+	f:SetBackdropBorderColor(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 
 	f.band = f:CreateTexture(nil, "BACKGROUND")
 	f.band:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
 	f.band:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -3)
 	f.band:SetHeight(27)
-	f.band:SetColorTexture(0.15, 0.12, 0.07, 1)
+	f.band:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 	f.title = f:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
+	if SexyEditModeUI and SexyEditModeUI.Style and SexyEditModeUI.Style.SpaceTitle then SexyEditModeUI.Style:SpaceTitle(f.title) end
 	f.title:SetPoint("TOPLEFT", 12, -9)
 	f.title:SetText(T("Ausgeblendete Quests", "Hidden quests"))
 
 	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	-- ohne Schließen-Kreuz (bleibt versteckt, auch wenn der Code es zeigen will)
+	close:Hide(); close.Show = function() end; close.SetShown = function() end
 	close:SetPoint("TOPRIGHT", 2, 2)
 	f.closeBtn = close
 	close:SetScript("OnClick", function() f:Hide() end)
@@ -745,7 +771,8 @@ local function GetHiddenRow(i)
 	row:SetSize(300, HIDDEN_ROW_H - 2)
 	row.bg = row:CreateTexture(nil, "BACKGROUND")
 	row.bg:SetAllPoints()
-	row.bg:SetColorTexture(0.145, 0.125, 0.10, 1)
+	row.bg:SetColorTexture(SexyEditModeUI.ROWBG[1], SexyEditModeUI.ROWBG[2], SexyEditModeUI.ROWBG[3], 1)
+	SexyEditModeUI.Style:Surface(row.bg, "row")   -- Theme-Form der Fläche (z. B. abgerundet)
 	row.show = FlatButton(row, T("Einblenden", "Show"), 76, HIDDEN_ROW_H - 8)
 	row.show:SetPoint("RIGHT", row, "RIGHT", -4, 0)
 	row.show:SetScript("OnClick", function() if row.questId then UnhideQuest(row.questId) end end)
@@ -894,8 +921,8 @@ local function UpdateShareButton(btn)
 		btn.text:SetText(T("Kampf", "Combat")) -- Hinweis, warum der Knopf aus ist
 		btn.hl:Hide()
 	else
-		btn.bg:SetColorTexture(0.15, 0.12, 0.07, 1)
-		btn.text:SetTextColor(0.91, 0.76, 0.42)
+		btn.bg:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
+		btn.text:SetTextColor(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3])
 		btn.text:SetText(T("Teilen", "Share"))
 		btn.hl:Show()
 	end
@@ -1117,26 +1144,141 @@ local function LoadFont(file)
 	return path
 end
 
-local function MakeFont(name, file, size, r, g, b)
+local function MakeFont(name, file, size, r, g, b, flags)
 	local f = CreateFont(name)
-	f:SetFont(LoadFont(file), size, "")
+	f:SetFont(LoadFont(file), size, flags or "")
 	f:SetTextColor(r, g, b)
 	f:SetShadowColor(0, 0, 0, 1)
 	f:SetShadowOffset(1, -1)
 end
-MakeFont("SexyQuestHelperTitle", TITLE_FONT_FILE, 14, 0.91, 0.76, 0.42)
+MakeFont("SexyQuestHelperTitle", TITLE_FONT_FILE, 14, SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3], "OUTLINE")   -- Überschriften mit schwarzer Umrandung
+MakeFont("SexyQuestHelperBanner", TITLE_FONT_FILE, 14, SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3])   -- Titelschrift ohne Umrandung (Abgabe-Banner)
 MakeFont("SexyQuestHelperText", "Inter.ttf", 13, 0.95, 0.92, 0.86)
 MakeFont("SexyQuestHelperSmall", "Inter.ttf", 11, 0.95, 0.92, 0.86)
 
 -- Farben der Etiketten (Pillen) und Zeilenhoehen. Entwurf "A: Spielerkarten".
 local HEADER_H, QUEST_H, INFO_H, CARD_GAP, BAND_H = 30, 24, 20, 8, 30
-local TONES = {
-	ok = { bg = { 0.082, 0.188, 0.11 }, fg = { 0.48, 0.88, 0.56 } },
-	warn = { bg = { 0.227, 0.173, 0.063 }, fg = { 0.94, 0.75, 0.29 } },
-	grey = { bg = { 0.16, 0.145, 0.12 }, fg = { 0.66, 0.61, 0.54 } },
-	lack = { bg = { 0.231, 0.102, 0.09 }, fg = { 1, 0.6, 0.56 } },
-	they = { bg = { 0.078, 0.157, 0.227 }, fg = { 0.53, 0.8, 1 } },
-}
+local TONES = SexyEditModeUI.TONES   -- Etikettenfarben (SexyEditMode; mit Daylight UI dessen Farben)
+
+-- Gruppen-, Elite- und Dungeonquests: Etikett aus dem Questlog ("Elite", "Gruppe 3", "Dungeon"), nil ohne Besonderheit. Nur für
+-- Quests im eigenen Questlog (für fremde kennt das Spiel die Angaben nicht). Gemerkt bis zum nächsten Scan (DoScan leert ST.tags).
+ST.tags = {}
+function MV.QuestTag(id)
+	if not id then return nil end
+	local cached = ST.tags[id]
+	if cached ~= nil then return cached or nil end
+	local index = QuestLogIndex(id)
+	if not index then return nil end
+	local group, tagName, tagID, elite = 0, nil, nil, false
+	pcall(function()
+		if C_QuestLog and C_QuestLog.GetInfo then
+			local info = C_QuestLog.GetInfo(index)
+			group = info and tonumber(info.suggestedGroup) or 0
+		elseif GetQuestLogTitle then
+			-- Classic: title, level, suggestedGroup, isHeader ...; sehr alte Clients: title, level, questTag ("Elite"), isHeader ...
+			local _, _, third = GetQuestLogTitle(index)
+			if type(third) == "number" then group = third elseif type(third) == "string" and third ~= "" then tagName = third end
+		end
+		if C_QuestLog and C_QuestLog.GetQuestTagInfo then
+			local info = C_QuestLog.GetQuestTagInfo(id)
+			if info then tagName, tagID, elite = info.tagName, info.tagID, info.isElite and true or false end
+		elseif GetQuestTagInfo then
+			local tid, tname = GetQuestTagInfo(id)
+			if tname then tagName, tagID = tname, tid end
+		end
+	end)
+	local eliteText = _G.ELITE or "Elite"
+	if tagName and tagName:find(eliteText, 1, true) then elite = true end
+	local parts = {}
+	local function add(text)
+		for _, p in ipairs(parts) do if p == text then return end end
+		parts[#parts + 1] = text
+	end
+	if elite then add(eliteText) end
+	-- tagID 1 ist "Gruppe": dann zählt die empfohlene Gruppengröße
+	if tagName and tagName ~= "" and tagID ~= 1 and not tagName:find(eliteText, 1, true) then add(tagName) end
+	if group > 1 then add(T("Gruppe ", "Group ") .. group) elseif tagID == 1 and tagName then add(tagName) end
+	local text = #parts > 0 and table.concat(parts, " · ") or nil
+	ST.tags[id] = text or false
+	return text
+end
+
+-- Questlevel: aus dem Questlog, sonst QuestieDB; nil, wenn unbekannt. Gemerkt bis zum nächsten Scan (ST.tags wird dort geleert,
+-- die Stufen liegen im selben Topf unter negativen Schlüsseln).
+function MV.QuestLevel(id)
+	if not id then return nil end
+	local cached = ST.tags[-id]
+	if cached ~= nil then return cached or nil end
+	local level
+	local index = QuestLogIndex(id)
+	if index then
+		pcall(function()
+			if C_QuestLog and C_QuestLog.GetInfo then
+				local info = C_QuestLog.GetInfo(index)
+				level = info and tonumber(info.level)
+			elseif GetQuestLogTitle then
+				level = tonumber((select(2, GetQuestLogTitle(index))))
+			end
+		end)
+	end
+	if not (level and level > 0) then
+		pcall(function() level = _G.QuestDB and tonumber(_G.QuestDB.Get(id, "questLevel")) end)
+	end
+	if not (level and level > 0) then level = nil end
+	ST.tags[-id] = level or false
+	return level
+end
+
+-- Titel einer Quest mit Questlevel davor ("[12] Titel") in der Schwierigkeitsfarbe des Spiels (grau, grün, gelb, orange, rot);
+-- Einstellungen showLevel (Level vor dem Titel) und colorLevel (Titel in der Schwierigkeitsfarbe), unabhängig voneinander.
+-- Liefert Text und Farbe (r, g, b).
+function MV.QuestTitle(id, title)
+	local level = (cfg.showLevel ~= false or cfg.colorLevel ~= false) and MV.QuestLevel(id)
+	if not level then return title, 0.95, 0.92, 0.86 end
+	local r, g, b = 0.95, 0.92, 0.86
+	if cfg.colorLevel ~= false then
+		pcall(function()
+			local c = GetQuestDifficultyColor and GetQuestDifficultyColor(level)
+			if c then r, g, b = c.r, c.g, c.b end
+		end)
+	end
+	if cfg.showLevel ~= false then title = "[" .. level .. "] " .. title end
+	return title, r, g, b
+end
+
+-- Folgequests der Mitspieler: Quests aus MEINEM Gebiet, die das Mitglied laut seiner Meldung (oder einer Fehlermeldung beim Teilen)
+-- nicht annehmen kann. Mit QuestieDB steht dabei, welche Vorquest ihm fehlt (bevorzugt eine, die er im Log hat), sonst die nötige
+-- Stufe. Liefert Zeilen für das Hauptfenster; sie zählen nicht als Unterschied (das Fenster geht ihretwegen nicht auf).
+function MV.ChainRows(name)
+	local rows = {}
+	if not (_G.QuestDB and _G.QuestDB.Get) then return rows end   -- (HasQuestieDB steht weiter unten)
+	local blocked, learned, m = ST.blockedBy[name] or {}, ST.learnedBlocked[name] or {}, members[name]
+	local unit = unitByName[name]
+	local level = unit and UnitLevel(unit) or 0
+	for _, id in ipairs(SortedIds(myIds)) do
+		if (blocked[id] or learned[id]) and not IsQuestHidden(id) then
+			local pre
+			for _, key in ipairs({ "preQuestSingle", "preQuestGroup" }) do
+				local list = DbField(id, key)
+				if not pre and type(list) == "table" then
+					for _, q in ipairs(list) do
+						if m and m.ids[q] then pre = q break end   -- hat die Vorquest im Log
+						pre = pre or q
+					end
+				end
+			end
+			local minLevel = DbField(id, "requiredLevel")
+			if pre then
+				rows[#rows + 1] = { kind = "quest", id = id, chain = pre, tone = "grey", label = T("Vorquest", "Prequest"),
+					chainTip = T("%s braucht erst die Vorquest: %s", "%s first needs the prequest: %s"):format(name, QuestName(pre)) }
+			elseif type(minLevel) == "number" and level > 0 and level < minLevel then
+				rows[#rows + 1] = { kind = "quest", id = id, tone = "grey", label = T("Stufe ", "Level ") .. minLevel,
+					chainTip = T("%s braucht Stufe %d (jetzt %d)", "%s needs level %d (now %d)"):format(name, minLevel, level) }
+			end
+		end
+	end
+	return rows
+end
 
 local function CountText(n)
 	if n == 1 then return T("1 Unterschied", "1 difference") end
@@ -1175,10 +1317,12 @@ local function BuildEntries(showAll)
 						end
 					end
 					table.sort(iLack); table.sort(theyLack)
+					local chain = MV.ChainRows(name)   -- Quests, für die dem Mitglied eine Vorquest oder die Stufe fehlt (kein Unterschied)
 
 					if #iLack + #theyLack == 0 then
 						if showAll then
 							entries[#entries + 1] = { kind = "header", name = name, tone = "ok", status = T("Alles gleich", "In sync") }
+							for _, c in ipairs(chain) do entries[#entries + 1] = c end
 						end
 					else
 						hasDiff = true
@@ -1190,6 +1334,7 @@ local function BuildEntries(showAll)
 						for _, id in ipairs(theyLack) do
 							entries[#entries + 1] = { kind = "quest", id = id, tone = "they", label = T("Hat nicht", "Lacks"), share = CanShare(id) }
 						end
+						for _, c in ipairs(chain) do entries[#entries + 1] = c end
 					end
 				end
 			end
@@ -1203,6 +1348,38 @@ local function BuildEntries(showAll)
 	return entries, hasDiff, table.concat(sigParts, ";")
 end
 
+-- 3D-Look für einen Pfeil (media/arrow.tga): Schatten, schwarzer Rand und ein Glanz darüber (Schichten mit Versatz gaben bei dieser Spitze einen zweiten Pfeil). Die Schichten
+-- drehen mit dem Pfeil (fx.Apply(Drehung, Deckkraft)); ihre Versätze bleiben auf dem Bildschirm (die Tiefe zeigt immer nach unten).
+_G.SexyQuestHelperAPI = _G.SexyQuestHelperAPI or {}
+function SexyQuestHelperAPI.AddArrowFx(f, arrow)
+	local fx, list = {}, {}
+	local TEX = "Interface/AddOns/SexyQuestHelper/media/arrow.tga"
+	local function Add(sub, dx, dy, size, r, g, b, a, blend)
+		local t = f:CreateTexture(nil, "OVERLAY", nil, sub)
+		t:SetTexture(TEX)
+		t:SetSize(size, size)
+		t:SetPoint("CENTER", arrow, "CENTER", dx, dy)
+		t:SetVertexColor(r, g, b, 1)
+		t:SetAlpha(a)
+		if blend then t:SetBlendMode(blend) end
+		t.base = a
+		list[#list + 1] = t
+	end
+	Add(-6, 3, -7, 38, 0, 0, 0, 0.45)             -- Schlagschatten
+	Add(-5, 0, -1, 42, 0, 0, 0, 0.9)              -- schwarzer Rand
+	Add(2, 0, 3, 22, 1, 1, 1, 0.22, "ADD")        -- Glanz oben
+	function fx.Apply(rot, alpha)
+		for _, t in ipairs(list) do
+			if rot then t:SetRotation(rot) end
+			t:SetAlpha(t.base * alpha)
+		end
+	end
+	function fx.SetShown(on)
+		for _, t in ipairs(list) do t:SetShown(on and true or false) end
+	end
+	return fx
+end
+
 local function MakePill(parent)
 	local pill = {}
 	pill.tex = parent:CreateTexture(nil, "ARTWORK")
@@ -1213,7 +1390,7 @@ end
 
 local function SetPill(pill, tone, text, width, height)
 	local t = TONES[tone]
-	pill.tex:SetColorTexture(t.bg[1], t.bg[2], t.bg[3], 1)
+	SexyEditModeUI.Style:Pill(pill.tex, t)
 	pill.text:SetTextColor(t.fg[1], t.fg[2], t.fg[3])
 	pill.text:SetText(text)
 	pill.tex:SetSize(width or (pill.text:GetStringWidth() + 18), height)
@@ -1235,12 +1412,13 @@ local function GetRow(i)
 
 	row.bg = row:CreateTexture(nil, "BACKGROUND")
 	row.bg:SetAllPoints()
-	row.bg:SetColorTexture(0.145, 0.125, 0.10, 1)
+	row.bg:SetColorTexture(SexyEditModeUI.ROWBG[1], SexyEditModeUI.ROWBG[2], SexyEditModeUI.ROWBG[3], 1)
+	SexyEditModeUI.Style:Surface(row.bg, "row")   -- Theme-Form der Fläche (z. B. abgerundet)
 	row.divider = row:CreateTexture(nil, "BORDER")
 	row.divider:SetPoint("TOPLEFT")
 	row.divider:SetPoint("TOPRIGHT")
 	row.divider:SetHeight(1)
-	row.divider:SetColorTexture(0.21, 0.19, 0.14, 1)
+	row.divider:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 	row.hl = row:CreateTexture(nil, "HIGHLIGHT")
 	row.hl:SetAllPoints()
 	row.hl:SetColorTexture(1, 1, 1, 0.08)
@@ -1263,29 +1441,32 @@ local function GetRow(i)
 	row.fs = row:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	row.fs:SetJustifyH("LEFT")
 	row.fs:SetWordWrap(false)
+	row.tag = MakePill(row)   -- Gruppen-/Elite-Etikett (MV.QuestTag) rechts vor dem Teilen-Knopf
 
 	row.share = CreateFrame("Button", nil, row)
 	row.share:SetSize(52, QUEST_H - 6)
 	row.share:SetPoint("RIGHT", row, "RIGHT", -8, 0)
 	row.share.bg = row.share:CreateTexture(nil, "BACKGROUND")
 	row.share.bg:SetAllPoints()
-	row.share.bg:SetColorTexture(0.15, 0.12, 0.07, 1)   -- Stil wie der Reset-Knopf in SexyHarvester
+	row.share.bg:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)   -- Stil wie der Reset-Knopf in SexyHarvester
 	row.share.hl = row.share:CreateTexture(nil, "HIGHLIGHT")
 	row.share.hl:SetAllPoints()
 	row.share.hl:SetColorTexture(1, 1, 1, 0.12)
 	row.share.text = row.share:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	row.share.text:SetAllPoints()
-	row.share.text:SetTextColor(0.91, 0.76, 0.42)
+	row.share.text:SetTextColor(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3])
 	-- dünner goldener Rand, immer genau ein Bildschirmpixel stark
 	do
 		local btn, edges = row.share, {}
 		for i, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
 			{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
 			local t = btn:CreateTexture(nil, "BORDER")
-			t:SetColorTexture(0.6, 0.49, 0.22, 1)
+			t:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 			t:SetPoint(e[1])
 			t:SetPoint(e[2])
 			edges[i] = { tex = t, horizontal = e[3] }
+			btn.boxEdges = btn.boxEdges or {}
+			btn.boxEdges[i] = t
 		end
 		local function Pixel()
 			local px = 1 / math.max(0.2, btn:GetEffectiveScale())
@@ -1296,6 +1477,7 @@ local function GetRow(i)
 		Pixel()
 		btn:HookScript("OnShow", Pixel)
 	end
+	SEM.Style:Button(row.share)   -- Knopf des Themes (z. B. Daylight UI), sonst die eigene Optik
 	row.share.text:SetText(T("Teilen", "Share"))
 	row.share:RegisterForClicks("LeftButtonUp")
 	row.share:SetScript("OnClick", function()
@@ -1318,6 +1500,8 @@ local function GetRow(i)
 			GameTooltip:ClearLines()
 			GameTooltip:AddLine(QuestName(self.questId))
 		end
+		if self.chainTip then GameTooltip:AddLine(self.chainTip, 1, 0.6, 0.56, true) end
+		MV.TurnInTip(self.questId)
 		GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6)
 		GameTooltip:AddLine(T("Shift-Klick: Link in den Chat", "Shift-click: link into chat"), 0.6, 0.6, 0.6)
 		GameTooltip:AddLine(T("Rechtsklick: ausblenden", "Right-click: hide"), 0.6, 0.6, 0.6)
@@ -1337,8 +1521,6 @@ local function GetRow(i)
 	return row
 end
 
--- MV (Sammeltabelle statt lokaler Variablen, Lua erlaubt höchstens 200) muss vor ihrer ersten Benutzung stehen
-local MV = { SUM_H = 26, nearTab = "active", NEAR_TAB_H = 32 }   -- nearTab: Reiter in "Quests in der Nähe" ("active" oder "hidden"); in MV statt als eigene Variablen (Grenze von 200 lokalen Variablen)
 
 -- Zieltexte eines Mitspielers zu einer Quest. Stammen sie aus einem Client in einer anderen Sprache (der Absender schickt seine
 -- Sprache mit), stünden sie in dieser Sprache im eigenen Fenster: dann nur der Zähler unter einem neutralen Namen ("Ziel 1: 3/8").
@@ -1348,9 +1530,40 @@ function MV.Details(name, id)
 	local theirs, mine = detailsBy[name].locale, GetLocale()
 	if not theirs or theirs == mine or (theirs:sub(1, 2) == "en" and mine:sub(1, 2) == "en") then return det end
 	local out = {}
+	-- Hat man die Quest selbst im Log, stehen die Ziele in derselben Reihenfolge: dann der eigene Name (in der eigenen Sprache) mit dem Stand
+	-- des Mitspielers. Sonst ein neutraler Name ("Ziel 1: 3/8").
+	local own = myProgress[id] and myProgress[id].objs
+	if type(own) ~= "table" or #own ~= #det then own = nil end
+	-- Sonst die Namen aus QuestieDB (Kreaturen, Objekte, Gegenstände der Quest, in dieser Reihenfolge), wenn ihre Zahl zu den Zielen passt
+	local dbNames, dbKinds, dbIds
+	if not own and _G.QuestDB and _G.NpcDB and _G.ObjectDB and _G.ItemDB then
+		pcall(function()
+			local obj = QuestDB.Get(id, "objectives") or {}
+			local names, kinds, ids = {}, {}, {}
+			for _, e in ipairs(obj[1] or {}) do names[#names + 1] = NpcDB.Get(e[1], "name"); kinds[#names] = "npc" end
+			for _, e in ipairs(obj[2] or {}) do names[#names + 1] = ObjectDB.Get(e[1], "name"); kinds[#names] = "object" end
+			for _, e in ipairs(obj[3] or {}) do names[#names + 1] = ItemDB.Get(e[1], "name"); kinds[#names] = "item"; ids[#names] = e[1] end
+			if #names == #det then dbNames, dbKinds, dbIds = names, kinds, ids end
+		end)
+	end
+	out.kinds, out.ids = {}, {}   -- Art je Ziel (npc, object, item, unknown) für das Symbol (Schwert bei Kreaturen)
 	for j, text in ipairs(det) do
 		local a, b = tostring(text):match("(%d+)/(%d+)")
-		out[j] = T("Ziel ", "Goal ") .. j .. (a and (": " .. a .. "/" .. b) or "")
+		local label
+		if own and type(own[j]) == "string" then
+			label = own[j]:gsub("%s*[:：]?%s*%d+%s*/%s*%d+%s*$", "")
+			if label == "" then label = nil end
+		end
+		if not label and dbNames and type(dbNames[j]) == "string" and dbNames[j] ~= "" then
+			label = dbNames[j]
+			out.kinds[j], out.ids[j] = dbKinds[j], dbIds[j]
+		elseif label and own then
+			local g = myProgress[id].goals and myProgress[id].goals[j]
+			if g and g.type == "monster" then out.kinds[j] = "npc" end
+		elseif not label then
+			out.kinds[j] = "unknown"   -- nichts bekannt: meist ein Tötenziel, das Schwert zeigen
+		end
+		out[j] = (label or (T("Ziel ", "Goal ") .. j)) .. (a and (": " .. a .. "/" .. b) or "")
 	end
 	return out
 end
@@ -1360,7 +1573,7 @@ local function ConfigureRow(row, e)
 	row.questId = e.id
 	row:EnableMouse(isQuest)
 	row.bg:SetShown(e.kind ~= "info")
-	row.bg:SetColorTexture(0.145, 0.125, 0.10, cfg.opacity)
+	row.bg:SetColorTexture(SexyEditModeUI.ROWBG[1], SexyEditModeUI.ROWBG[2], SexyEditModeUI.ROWBG[3], cfg.opacity)
 	row.divider:SetShown(isQuest and cfg.showDividers ~= false)
 
 	row.avatar:SetShown(isHeader and cfg.showAvatar ~= false)
@@ -1391,10 +1604,24 @@ local function ConfigureRow(row, e)
 
 	row.fs:SetShown(not isHeader)
 	row.fs:ClearAllPoints()
+	row.chainTip = e.chainTip
+	local tag = isQuest and not e.chain and cfg.showTags ~= false and MV.QuestTag(e.id)
+	if tag then
+		SetPill(row.tag, "lack", tag, nil, 16)
+		row.tag.tex:ClearAllPoints()
+		row.tag.tex:SetPoint("RIGHT", row, "RIGHT", share and -66 or -8, 0)
+	else
+		HidePill(row.tag)
+	end
 	if isQuest then
-		row.fs:SetText(QuestName(e.id))
+		-- Vorquest-Zeile: "Vorquest → diese Quest" (der Mitspieler kann die Quest erst danach annehmen)
+		row.fs:SetText(e.chain and (QuestName(e.chain) .. " |cff9b9180→ " .. QuestName(e.id) .. "|r") or QuestName(e.id))
 		row.fs:SetPoint("LEFT", row, "LEFT", pills and 82 or 8, 0)
-		row.fs:SetPoint("RIGHT", row, "RIGHT", share and -66 or -8, 0)
+		if tag then
+			row.fs:SetPoint("RIGHT", row.tag.tex, "LEFT", -6, 0)
+		else
+			row.fs:SetPoint("RIGHT", row, "RIGHT", share and -66 or -8, 0)
+		end
 	elseif e.kind == "info" then
 		row.fs:SetText("|cff9b9180" .. e.text .. "|r")
 		row.fs:SetPoint("LEFT", row, "LEFT", 8, 0)
@@ -1412,9 +1639,10 @@ end
 -- (alles in einer Tabelle: Lua erlaubt höchstens 200 lokale Variablen je Block)
 
 function MV.AddMinButton(f, key, refresh)
-	local b = FlatButton(f, "", 20, 18, 0.2, 0.16, 0.06)
+	local b = FlatButton(f, "", 20, 18, SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3])
 	f.minFrame = b
-	b:SetPoint("TOPRIGHT", f, "TOPRIGHT", -32, -9)
+	-- ganz rechts mit Abstand (ohne Schließen-Kreuz)
+	b:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -9)
 	local function Update() b.text:SetText(cfg[key] and "+" or "-") end
 	b:SetScript("OnClick", function()
 		cfg[key] = not cfg[key]
@@ -1509,7 +1737,7 @@ function MV.Glow(row)
 		g:EnableMouse(false)
 		g.tex = g:CreateTexture(nil, "OVERLAY")
 		g.tex:SetAllPoints()
-		g.tex:SetColorTexture(0.94, 0.75, 0.29, 1)
+		g.tex:SetColorTexture(SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3], 1)
 		g.tex:SetBlendMode("ADD")
 		g:Hide()
 		g:SetScript("OnUpdate", function(self, dt)
@@ -1540,6 +1768,7 @@ function MV.SetHeader(f, hide)
 	f.title:SetShown(not hide)
 	if f.closeBtn then f.closeBtn:SetShown(not hide and cfg.showButtons ~= false) end
 	if f.minFrame then f.minFrame:SetShown(not hide and cfg.showButtons ~= false) end
+	if f.beamButton then f.beamButton:SetShown(not hide and cfg.showButtons ~= false) end
 	if hide and f.zoneBg then
 		f.zoneBg:Hide()
 		f.zone:Hide()
@@ -1559,7 +1788,7 @@ function MV.EnsureSummary(f)
 	sum.text:SetTextColor(0.91, 0.86, 0.75)
 	sum.value = sum:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	sum.value:SetPoint("RIGHT", 0, 2)
-	sum.value:SetTextColor(0.94, 0.75, 0.29)
+	sum.value:SetTextColor(SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3])
 	sum.barBg = sum:CreateTexture(nil, "BACKGROUND")
 	sum.barBg:SetPoint("BOTTOMLEFT", 0, 2)
 	sum.barBg:SetSize(WIDTH - 24, 3)
@@ -1641,19 +1870,19 @@ end
 local function CreateUI()
 	local f = CreateFrame("Frame", "SexyQuestHelperFrame", UIParent, "BackdropTemplate")
 	f:SetSize(WIDTH, 60)
-	f:SetFrameStrata("MEDIUM")
+	f:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM, z. B. Daylight UI)
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
 	f:EnableMouse(true)
 	f:RegisterForDrag("LeftButton")
 	f:SetBackdrop({
-		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		bgFile = "Interface\\Buttons\\WHITE8x8",
 		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 		edgeSize = 12,
 		insets = { left = 3, right = 3, top = 3, bottom = 3 },
 	})
-	f:SetBackdropColor(0.08, 0.065, 0.05, 0.96)
-	f:SetBackdropBorderColor(0.42, 0.34, 0.15, 1)
+	f:SetBackdropColor(0.08, 0.065, 0.05, 1)
+	f:SetBackdropBorderColor(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 
 	-- Position: SexyEditMode speichert die untere linke Ecke in SexyQuestHelperDB.editMode.
 	-- Eine frühere Position (SexyQuestHelperDB.pos, beliebiger Ankerpunkt) wird einmalig umgerechnet,
@@ -1691,22 +1920,27 @@ local function CreateUI()
 	f.band:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
 	f.band:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -3)
 	f.band:SetHeight(BAND_H - 3)
-	f.band:SetColorTexture(0.15, 0.12, 0.07, 1)
+	f.band:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 
 	f.title = f:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
+	if SexyEditModeUI and SexyEditModeUI.Style and SexyEditModeUI.Style.SpaceTitle then SexyEditModeUI.Style:SpaceTitle(f.title) end
 	f.title:SetPoint("TOPLEFT", 12, -9)
 	f.title:SetText("SexyQuestHelper")
 	-- Gebiet als Badge ganz rechts in der Titelleiste (links vom Schliessen-Kreuz)
 	f.zoneBg = f:CreateTexture(nil, "ARTWORK")
 	f.zoneBg:SetPoint("TOPRIGHT", f, "TOPRIGHT", -56, -7)
 	f.zoneBg:SetHeight(18)
-	f.zoneBg:SetColorTexture(0.165, 0.14, 0.10, 1)
+	f.zoneBg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
+	if SexyEditModeUI.Style and SexyEditModeUI.Style.Outline then SexyEditModeUI.Style:Outline(f.zoneBg) end
 	f.zone = f:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	f.zone:SetPoint("CENTER", f.zoneBg, "CENTER", 0, 0)
 	f.zone:SetTextColor(0.78, 0.73, 0.64)
 	f.zone:SetWordWrap(false)
+	if SexyEditModeUI.Style.Badge then SexyEditModeUI.Style:Badge(f.zoneBg, f.zone) end   -- gemeinsamer Badge-Look (SexyEditMode)
 
 	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	-- ohne Schließen-Kreuz (bleibt versteckt, auch wenn der Code es zeigen will)
+	close:Hide(); close.Show = function() end; close.SetShown = function() end
 	close:SetPoint("TOPRIGHT", 2, 2)
 	f.closeBtn = close
 	close:SetScript("OnClick", function()
@@ -1740,7 +1974,7 @@ local function CreateUI()
 				get = function() return cfg.hideZone end,
 				set = function(v) cfg.hideZone = v and true or false; Refresh() end },
 			MV.Spec("showButtons"), MV.Spec("showShare"), MV.Spec("showPills"), MV.Spec("showAvatar"), MV.Spec("showStatus"), MV.Spec("showDividers"),
-			MV.Div("size"), MV.Spec("width"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("bandH"), MV.Spec("avatarSize"),
+			MV.Div("size"), MV.Spec("width"), MV.Spec("maxHeightMain"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("bandH"), MV.Spec("avatarSize"),
 			MV.Div("font"), MV.Spec("fontDelta"),
 			MV.Div("colors"), MV.Spec("opacity"), MV.Spec("bgColor"), MV.Spec("borderColor"),
 			{ type = "header", name = T("Verhalten", "Behavior"), id = "behavior", behavior = true },
@@ -1803,6 +2037,69 @@ local function OnAutoOpen(entries)
 	end
 end
 
+-- Scrollbereich für die Zeilen des Haupt- und Hilfefensters (wie bei "Quests in der Nähe"): die Zeilen hängen an f.content, das Fenster wird
+-- höchstens maxH hoch, darüber scrollt das Mausrad (mit schmalem Balken rechts)
+function MV.EnsureScroll(f)
+	if f.scroll then return end
+	f.scroll = CreateFrame("ScrollFrame", nil, f)
+	f.scroll:SetSize(WIDTH, 1)
+	f.content = CreateFrame("Frame", nil, f.scroll)
+	f.content:SetSize(WIDTH, 1)
+	f.scroll:SetScrollChild(f.content)
+	f.scroll:EnableMouseWheel(true)
+	f.track = f.scroll:CreateTexture(nil, "ARTWORK")
+	f.track:SetPoint("TOPRIGHT", f.scroll, "TOPRIGHT", -5, -8)
+	f.track:SetPoint("BOTTOMRIGHT", f.scroll, "BOTTOMRIGHT", -5, 2)
+	f.track:SetWidth(3)
+	f.track:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
+	f.thumb = f.scroll:CreateTexture(nil, "OVERLAY")
+	f.thumb:SetWidth(3)
+	f.thumb:SetColorTexture(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3], 0.9)
+	function f:UpdateScroll()
+		local viewH, contentH = self.scroll:GetHeight(), self.content:GetHeight()
+		local range = math.max(0, contentH - viewH)
+		local offset = math.min(math.max(self.scroll:GetVerticalScroll(), 0), range)
+		self.scroll:SetVerticalScroll(offset)
+		if range <= 0 or cfg.showScroll == false then
+			self.track:Hide()
+			self.thumb:Hide()
+			return
+		end
+		local trackH = viewH - 10
+		local thumbH = math.max(16, trackH * viewH / contentH)
+		self.thumb:ClearAllPoints()
+		self.thumb:SetPoint("TOPRIGHT", self.track, "TOPRIGHT", 0, -(trackH - thumbH) * offset / range)
+		self.thumb:SetHeight(thumbH)
+		self.track:Show()
+		self.thumb:Show()
+	end
+	f.scroll:SetScript("OnMouseWheel", function(self, delta)
+		self:SetVerticalScroll(self:GetVerticalScroll() - delta * 40)
+		f:UpdateScroll()
+	end)
+end
+
+-- Zeile row im Scrollbereich setzen (x, y wie bisher von der Oberkante des Fensters; base = Oberkante des Bereichs)
+function MV.PlaceRow(f, row, x, y, base)
+	row:SetParent(f.content)
+	row:ClearAllPoints()
+	row:SetPoint("TOPLEFT", f.content, "TOPLEFT", x, -(y - base))
+end
+
+-- Bereich auf die Höhe der Zeilen (bis endY) bringen, höchstens maxH hohes Fenster; liefert die Höhe des Fensters
+function MV.FinishScroll(f, base, endY, maxH)
+	local contentH = math.max(1, endY - base)
+	local viewH = math.min(contentH, math.max(60, (maxH or 500) - base - 12))
+	f.content:SetSize(WIDTH, contentH)
+	f.scroll:SetWidth(WIDTH)
+	f.scroll:SetHeight(viewH)
+	f.scroll:ClearAllPoints()
+	f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -base)
+	f.scroll:Show()
+	f:UpdateScroll()
+	return base + viewH + 12
+end
+
 function Refresh()
 	if not ui then return end
 	if MV.InstMode("minMain") == "hide" and not forceShow then ui:Hide() return end   -- in der Instanz ausgeblendet
@@ -1818,7 +2115,7 @@ function Refresh()
 			pendingSig, pendingSince = sig, GetTime()
 			C_Timer.After(cfg.settleDelay + 0.2, function() Refresh() end)
 		end
-		visibleDiff = scanReady and (GetTime() - pendingSince >= cfg.settleDelay) and sig ~= dismissedSig
+		visibleDiff = cfg.mainAuto ~= false and scanReady and (GetTime() - pendingSince >= cfg.settleDelay) and sig ~= dismissedSig
 	else
 		pendingSig = nil
 	end
@@ -1838,9 +2135,12 @@ function Refresh()
 	ui.zoneBg:SetShown(not cfg.hideZone and not ui.headerHidden)
 
 	local y = MV.Head(ui) + 8
+	local base = MV.Head(ui)
+	MV.EnsureScroll(ui)
 	-- Kleine Ansicht: nur Titelband und eine Zeile
 	local shown = entries
-	if MV.IsMin("minMain") then
+	local mini = MV.IsMin("minMain")
+	if mini then
 		shown = {}
 		local text, value = MV.MainSummary(entries)
 		y = MV.Head(ui) - 4 + MV.ShowSummary(ui, text, value)
@@ -1851,8 +2151,7 @@ function Refresh()
 		local row = GetRow(i)
 		local h = (e.kind == "header" and HEADER_H) or (e.kind == "quest" and QUEST_H) or INFO_H
 		if e.kind == "header" and i > 1 then y = y + CARD_GAP end
-		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", ui, "TOPLEFT", 12, -y)
+		MV.PlaceRow(ui, row, 12, y, base)
 		row:SetSize(WIDTH - 24, h)
 		ConfigureRow(row, e)
 		row:Show()
@@ -1863,6 +2162,7 @@ function Refresh()
 	-- Die Oberkante bleibt stehen: gespeichert ist die untere Kante, bezogen auf die Höhe,
 	-- bei der sie gesetzt wurde (db.anchoredHeight, überdauert /reload)
 	local newHeight = y + 12
+	if mini then ui.scroll:Hide() else newHeight = MV.FinishScroll(ui, base, y, cfg.maxHeightMain) end
 	local db = SexyQuestHelperDB.editMode
 	if db and db.x and db.y and not SEM:IsMoving(ui) then
 		SEM:SetPosition(ui, db.x, db.y - (newHeight - (db.anchoredHeight or newHeight)))
@@ -1938,7 +2238,7 @@ local function LayoutChips(owner, pool, list, right, top)
 		SetClassIcon(chip.icon, item.name)
 		chip.text:SetText(item.text)
 		local tone = TONES[CHIP_TONE[item.state] or "grey"]
-		chip.bg:SetColorTexture(tone.bg[1], tone.bg[2], tone.bg[3], 1)
+		SexyEditModeUI.Style:Pill(chip.bg, tone)
 		chip.text:SetTextColor(tone.fg[1], tone.fg[2], tone.fg[3])
 		local w = 4 + 12 + 4 + math.ceil(chip.text:GetStringWidth()) + 7
 		chip:SetWidth(w)
@@ -1974,7 +2274,7 @@ local function GetGoal(row, j)
 	g.barBg:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", GOAL_TEXT_X, 3)
 	g.barBg:SetPoint("BOTTOMRIGHT", g, "BOTTOMRIGHT", -8, 3)
 	g.barBg:SetHeight(3)
-	g.barBg:SetColorTexture(0.21, 0.19, 0.14, 1)
+	g.barBg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 	g.bar = g:CreateTexture(nil, "ARTWORK")
 	g.bar:SetPoint("BOTTOMLEFT", g.barBg, "BOTTOMLEFT")
 	g.bar:SetHeight(3)
@@ -2001,6 +2301,8 @@ end
 -- sagt, welcher gemeint ist; ohne QuestieDB geht es über den Namen (klappt, wenn der Gegenstand dem Spiel bekannt ist, z. B. in den
 -- Taschen). Gefundene Symbole werden gemerkt.
 ST.itemIcons = {}
+ST.itemIds = {}
+ST.mobIds = {}
 
 -- Tötenziel ("Wölfe getötet: 3/8"): ein Schwert statt des Kästchens. Der Typ "monster" kommt aus dem Questlog; bei reinen Zieltexten
 -- (Mitspieler) erkennt Blizzards Text QUEST_MONSTERS_KILLED das Ziel in jeder Sprache.
@@ -2020,8 +2322,8 @@ end
 local function ItemGoalIcon(questId, goalName, strict)
 	if type(goalName) ~= "string" or goalName == "" then return nil end
 	local key = (questId or 0) .. ":" .. goalName
-	if ST.itemIcons[key] then return ST.itemIcons[key] end
-	local icon
+	if ST.itemIcons[key] then return ST.itemIcons[key], ST.itemIds[key] end
+	local icon, itemId
 	pcall(function()
 		local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 		if questId and HasQuestieDB() then
@@ -2031,14 +2333,61 @@ local function ItemGoalIcon(questId, goalName, strict)
 				local iname = ItemDB.Get(e[1], "name")
 				if type(iname) == "string" and iname ~= "" and low:find(strlower(iname), 1, true) then
 					icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(e[1])) or (instant and select(5, instant(e[1])))
+					itemId = e[1]
 					break
 				end
 			end
 		end
-		if not icon and instant and not strict then icon = select(5, instant(goalName)) end   -- strict: nur QuestieDB (Zieltexte ohne Typ)
+		if not icon and instant and not strict then
+			local id, _, _, _, ic = instant(goalName)   -- strict: nur QuestieDB (Zieltexte ohne Typ)
+			icon, itemId = ic, id
+		end
 	end)
-	if icon then ST.itemIcons[key] = icon end
-	return icon
+	if icon then ST.itemIcons[key] = icon; ST.itemIds[key] = itemId end
+	return icon, itemId
+end
+
+-- Kreatur-ID eines Tötenziels ("Wölfe getötet" -> Name enthält den Namen aus QuestieDB), für den Tooltip des Schwert-Symbols
+local function MobGoalId(questId, goalName)
+	if not (questId and type(goalName) == "string" and goalName ~= "" and HasQuestieDB()) then return nil end
+	local key = questId .. ":" .. goalName
+	if ST.mobIds[key] ~= nil then return ST.mobIds[key] or nil end
+	local found = false
+	pcall(function()
+		local low = strlower(goalName)
+		for _, e in ipairs((QuestDB.Get(questId, "objectives") or {})[1] or {}) do
+			local n = NpcDB.Get(e[1], "name")
+			if type(n) == "string" and n ~= "" and low:find(strlower(n), 1, true) then found = e[1]; break end
+		end
+	end)
+	ST.mobIds[key] = found
+	return found or nil
+end
+
+-- Tooltip des Gegenstands bzw. Monsters beim Überfahren des Symbols eines Ziels (statt des Quest-Tooltips der Zeile). hover.goal = Ziel mit
+-- itemId / npcId / name; die Klicks gehen an die Zeile durch.
+local function IconTip(parent, icon)
+	local hv = CreateFrame("Frame", nil, parent)
+	hv:EnableMouse(true)
+	if hv.SetPropagateMouseClicks then hv:SetPropagateMouseClicks(true) end
+	hv:SetAllPoints(icon)
+	hv:SetScript("OnEnter", function(self)
+		local gl = self.goal
+		if not gl then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		local ok = false
+		if gl.itemId then ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. gl.itemId) end
+		if not ok and gl.npcId then
+			ok = pcall(GameTooltip.SetHyperlink, GameTooltip, ("unit:Creature-0-0-0-0-%d-0"):format(gl.npcId))
+		end
+		if not ok then
+			GameTooltip:ClearLines()
+			GameTooltip:AddLine(gl.name or gl.text or "", 1, 1, 1)
+		end
+		GameTooltip:Show()
+	end)
+	hv:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	return hv
 end
 
 local function GoalList(id, objs, data)
@@ -2055,8 +2404,8 @@ local function GoalList(id, objs, data)
 		end
 
 		local goal = { name = name, done = d.finished or (need > 0 and have >= need) or false }
-		if d.type == "item" then goal.itemIcon = ItemGoalIcon(id, name)
-		elseif d.type == "monster" then goal.itemIcon = SWORD_ICON end
+		if d.type == "item" then goal.itemIcon, goal.itemId = ItemGoalIcon(id, name)
+		elseif d.type == "monster" then goal.itemIcon = SWORD_ICON; goal.npcId = MobGoalId(id, name) end
 
 		if need > 0 then
 			goal.count = math.min(have, need) .. "/" .. need
@@ -2068,14 +2417,22 @@ local function GoalList(id, objs, data)
 
 	if #goals > 0 then return goals end
 
-	for _, text in ipairs(objs or {}) do
+	for idx, text in ipairs(objs or {}) do
 		local name, a, b = SplitGoalText(text)
+		local kind = objs.kinds and objs.kinds[idx]
 
 		if a and b and b > 0 then
+			local ic, iid = ItemGoalIcon(id, name, true)
+			if not ic and kind == "item" and objs.ids and objs.ids[idx] then
+				iid = objs.ids[idx]
+				ic = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(iid)) or (GetItemIcon and GetItemIcon(iid))
+			end
+			local kill = not ic and (IsKillText(text) or kind == "npc" or kind == "unknown")
 			goals[#goals + 1] = { name = name, count = math.min(a, b) .. "/" .. b, done = a >= b, frac = math.min(1, a / b),
-				itemIcon = ItemGoalIcon(id, name, true) or (IsKillText(text) and SWORD_ICON or nil) }
+				itemIcon = ic or (kill and SWORD_ICON or nil), itemId = iid, npcId = kill and MobGoalId(id, name) or nil }
 		else
-			goals[#goals + 1] = { name = name, done = false, itemIcon = ItemGoalIcon(id, name, true) }
+			local ic, iid = ItemGoalIcon(id, name, true)
+			goals[#goals + 1] = { name = name, done = false, itemIcon = ic or ((kind == "npc" or kind == "unknown") and SWORD_ICON or nil), itemId = iid }
 		end
 	end
 
@@ -2094,19 +2451,56 @@ local function GoalList(id, objs, data)
 	return goals
 end
 
+-- Für SexyLoot (Würfelfenster): wer in der Gruppe den Gegenstand noch für eine Quest braucht. Du über dein ganzes Questlog, die
+-- Mitspieler mit dem Addon über ihre gesendeten Zieltexte (nur Quests ihres Gebiets, nur in derselben Sprache). Ein Ziel passt, wenn
+-- sein Name den Gegenstandsnamen enthält ("Wolfsfell: 3/8"). Liefert { { name, need, me }, ... }, du zuerst; leer, wenn niemand.
+_G.SexyQuestHelperAPI = _G.SexyQuestHelperAPI or {}
+function SexyQuestHelperAPI.ItemNeeders(itemName)
+	local out = {}
+	if type(itemName) ~= "string" or itemName == "" then return out end
+	local low = strlower(itemName)
+	local function Missing(texts)
+		local need = 0
+		for _, text in ipairs(texts or {}) do
+			local goalName, a, b = SplitGoalText(text)
+			if a and b and a < b and strlower(goalName):find(low, 1, true) then need = need + (b - a) end
+		end
+		return need
+	end
+	local mine = 0
+	for id in pairs(myLogIds) do
+		local _, ready, texts = QuestProgress(id)
+		if not ready then mine = mine + Missing(texts) end
+	end
+	if mine > 0 then out[#out + 1] = { name = UnitName("player"), need = mine, me = true } end
+	for _, name in ipairs(GroupNames()) do
+		local need = 0
+		local det = detailsBy[name]
+		if det and (not det.locale or det.locale == GetLocale()) then
+			for id, texts in pairs(det) do
+				local p = progressBy[name] and progressBy[name][id]
+				if type(id) == "number" and not (p and p.ready) then need = need + Missing(texts) end
+			end
+		end
+		if need > 0 then out[#out + 1] = { name = name, need = need } end
+	end
+	return out
+end
+
 -- Zeigt die Ziele einer Quest in der Zeile row ab dem Abstand top (Pixel von oben) und gibt die belegte Höhe zurück.
 -- Der Zieltext hat eine feste Breite (bis vor das Etikett) und bricht um, statt über den Fensterrand zu laufen.
-local function RenderGoals(row, goals, top, strike)
+-- seg = true ("Quests in der Nähe"): Zahl ohne Etikett und eine segmentierte Leiste (du und die Mitspieler) wie in der niedrigen Ansicht
+local function RenderGoals(row, goals, top, strike, seg)
 	local y = top
 	for j, goal in ipairs(goals) do
 		local g = GetGoal(row, j)
 		local counts = goal.count and cfg.showCounts ~= false
 		-- Badges der Gruppenmitglieder rechts, direkt vor dem eigenen Stand; der Zieltext endet davor
 		local own = counts and (38 + 4) or 0
-		local cw = LayoutChips(g, g.chips, goal.mates, 8 + own, 3)
+		local cw = LayoutChips(g, g.chips, (not seg) and goal.mates or nil, 8 + own, 3)
 		g.text:SetWidth(WIDTH - 24 - GOAL_TEXT_X - 8 - (counts and (38 + 6) or 0) - ((cw > 0) and (cw + 6) or 0))
 		g.text:SetText(goal.name)
-		local barH = cfg.barH or 3
+		local barH = seg and MV.SEG_H or (cfg.barH or 3)
 		local h = math.max(GOAL_H, math.ceil(g.text:GetStringHeight()) + 14) + math.max(0, barH - 3)
 		g.barBg:SetHeight(barH)
 		g.bar:SetHeight(barH)
@@ -2125,11 +2519,17 @@ local function RenderGoals(row, goals, top, strike)
 			g.iconEdge:SetPoint("BOTTOMRIGHT", g.icon, "BOTTOMRIGHT", 1, -1)
 		end
 		g.iconEdge:SetShown(goal.itemIcon ~= nil)
+		-- Tooltip des Gegenstands bzw. Monsters beim Überfahren des Symbols (statt des Quest-Tooltips der Zeile)
+		if not g.hover then g.hover = IconTip(g, g.icon) end
+		g.hover.goal = goal
+		g.hover:SetShown(goal.itemIcon ~= nil)
 		if goal.itemIcon then
 			-- so hoch wie Schrift und Fortschrittsbalken zusammen (von der Oberkante des Texts bis zur Unterkante des Balkens), höchstens
 			-- so breit wie der Platz vor dem Text; ohne Balken so hoch wie eine Textzeile
 			local barOn = goal.count and (cfg.showBars ~= false)
 			local sz = math.min(18, barOn and (h - 8) or 13)
+			-- Segmentleiste (seg): das Symbol steht nur vor dem Text, höchstens eine Textzeile hoch und endet über der Leiste
+			if seg then sz = math.max(8, math.min(14, h - 5 - (barH + 3) - 2)) end
 			g.icon:SetSize(sz, sz)
 			g.icon:ClearAllPoints()
 			g.icon:SetPoint("TOPLEFT", g, "TOPLEFT", 10, -5)   -- etwas weiter links: so bleibt rechts vom Symbol Platz bis zum Text
@@ -2142,15 +2542,15 @@ local function RenderGoals(row, goals, top, strike)
 			g.icon:SetSize(13, 13); g.icon:ClearAllPoints(); g.icon:SetPoint("TOPLEFT", g, "TOPLEFT", 14, -4)
 			g.icon:SetTexCoord(0, 1, 0, 1)
 			g.icon:SetDesaturated(false)
-			g.icon:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+			g.icon:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
 			g.icon:SetVertexColor(0.45, 0.9, 0.55)
 			g.text:SetTextColor(0.55, 0.78, 0.6)
 		else
 			g.icon:SetSize(13, 13); g.icon:ClearAllPoints(); g.icon:SetPoint("TOPLEFT", g, "TOPLEFT", 14, -4)
 			g.icon:SetTexCoord(0, 1, 0, 1)
 			g.icon:SetDesaturated(false)
-			g.icon:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
-			g.icon:SetVertexColor(0.75, 0.7, 0.6)
+			g.icon:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
+			g.icon:SetVertexColor(1, 1, 1)
 			g.text:SetTextColor(goal.hint and 0.61 or 0.9, goal.hint and 0.57 or 0.87, goal.hint and 0.5 or 0.78)
 		end
 
@@ -2177,23 +2577,48 @@ local function RenderGoals(row, goals, top, strike)
 		end
 
 		if goal.count then
+			local bars = cfg.showBars ~= false
 			if counts then
-				SetPill(g.pill, goal.done and "ok" or "warn", goal.count, 38, 14)
+				if seg then
+					-- Zahl ohne Etikett, nur in der Tonfarbe, oben rechts
+					local tc = TONES[goal.done and "ok" or "warn"]
+					g.pill.tex:Hide()
+					g.pill.text:ClearAllPoints()
+					g.pill.text:SetPoint("TOPRIGHT", g, "TOPRIGHT", -8, -6)
+					g.pill.text:SetTextColor(tc.fg[1], tc.fg[2], tc.fg[3])
+					g.pill.text:SetText(goal.count)
+					g.pill.text:Show()
+				else
+					g.pill.text:ClearAllPoints()
+					g.pill.text:SetPoint("CENTER", g.pill.tex, "CENTER", 0, 0)
+					SetPill(g.pill, goal.done and "ok" or "warn", goal.count, 38, 14)
+				end
 			else
 				HidePill(g.pill)
 			end
-			local bars = cfg.showBars ~= false
-			g.barBg:SetShown(bars)
-			g.bar:SetShown(bars)
-			g.bar:SetWidth(math.max(1, (WIDTH - 24 - GOAL_TEXT_X - 8) * (goal.frac or 0)))
-			-- Balkentextur des gemeinsamen Stils (SexyEditMode), sonst einfarbig
-			local br, bg, bb = 0.94, 0.75, 0.29
-			if goal.done then br, bg, bb = 0.30, 0.76, 0.42 end
-			if SEM.PaintBar then SEM:PaintBar(g.bar, br, bg, bb, 1, "SexyQuestHelper") else g.bar:SetColorTexture(br, bg, bb, 1) end
+			if seg then
+				g.barBg:Hide()
+				g.bar:Hide()
+				if bars then
+					-- eine Leiste mit einem Segment je Spieler unter dem Ziel, vom Symbol bis zum rechten Rand; Mitspieler nur in normalen Gruppen
+					MV.MiniSegments(g, 10, goal.done and 1 or (goal.frac or 0), (not (IsInRaid and IsInRaid())) and goal.mates or nil)
+				elseif g.segs then
+					for i = 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end
+				end
+			else
+				g.barBg:SetShown(bars)
+				g.bar:SetShown(bars)
+				g.bar:SetWidth(math.max(1, (WIDTH - 24 - GOAL_TEXT_X - 8) * (goal.frac or 0)))
+				-- Balkentextur des gemeinsamen Stils (SexyEditMode), sonst einfarbig
+				local br, bg, bb = SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3]
+				if goal.done then br, bg, bb = 0.30, 0.76, 0.42 end
+				if SEM.PaintBar then SEM:PaintBar(g.bar, br, bg, bb, 1, "SexyQuestHelper") else g.bar:SetColorTexture(br, bg, bb, 1) end
+			end
 		else
 			HidePill(g.pill)
 			g.barBg:Hide()
 			g.bar:Hide()
+			if g.segs then for i = 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end end
 		end
 
 		g:Show()
@@ -2351,7 +2776,7 @@ local function GetHelpRow(i)
 	row.divider:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
 	row.divider:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
 	row.divider:SetHeight(1)
-	row.divider:SetColorTexture(0.21, 0.19, 0.14, 1)
+	row.divider:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 	row.goals = {}
 	ST.helpRows[i] = row
 	return row
@@ -2381,7 +2806,7 @@ end
 local function ConfigureHelpRow(row, e, goals)
 	local isHeader, isQuest = e.kind == "header", e.kind == "quest"
 	row.bg:SetShown(e.kind ~= "info")
-	row.bg:SetColorTexture(isHeader and 0.165 or 0.145, isHeader and 0.14 or 0.125, isHeader and 0.10 or 0.10, cfg.opacity)
+	do local rb, lift = SexyEditModeUI.ROWBG, isHeader and 0.02 or 0; row.bg:SetColorTexture(rb[1] + lift, rb[2] + lift, rb[3] + lift, cfg.opacity) end   -- Kopfzeile etwas heller als die Quest-Zeilen, in der Zeilenfarbe des Themes
 	row.avatar:SetShown(isHeader and cfg.showAvatar ~= false)
 	row.name:SetShown(isHeader)
 	row.fs:SetShown(not isHeader)
@@ -2420,9 +2845,11 @@ local function ConfigureHelpRow(row, e, goals)
 		row.fs:SetWidth(WIDTH - 24 - 10 - (e.ready and (60 + 8 + 6) or 8))
 		row.fs:SetWordWrap(true)
 		row.fs:SetJustifyV("TOP")
-		row.fs:SetText(e.title or QuestName(e.id))
-		row.fs:SetTextColor(0.95, 0.92, 0.86)
-		row.accent:SetColorTexture(e.ready and 0.30 or 0.94, e.ready and 0.76 or 0.75, e.ready and 0.42 or 0.29, 1)
+		local titleText, tr, tg, tb = MV.QuestTitle(e.id, e.title or QuestName(e.id))
+		row.fs:SetText(titleText)
+		row.fs:SetTextColor(tr, tg, tb)
+		local ac = e.ready and { 0.30, 0.76, 0.42 } or SexyEditModeUI.ACCENT
+		row.accent:SetColorTexture(ac[1], ac[2], ac[3], 1)
 
 		-- Nur "Bereit" als Etikett; der Stand steht in den Zielen darunter (kein Prozent-Etikett)
 		if e.ready then
@@ -2451,19 +2878,19 @@ end
 local function CreateHelpUI()
 	local f = CreateFrame("Frame", "SexyQuestHelperHelpFrame", UIParent, "BackdropTemplate")
 	f:SetSize(WIDTH, 60)
-	f:SetFrameStrata("MEDIUM")
+	f:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM, z. B. Daylight UI)
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
 	f:EnableMouse(true)
 	f:RegisterForDrag("LeftButton")
 	f:SetBackdrop({
-		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		bgFile = "Interface\\Buttons\\WHITE8x8",
 		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 		edgeSize = 12,
 		insets = { left = 3, right = 3, top = 3, bottom = 3 },
 	})
-	f:SetBackdropColor(0.08, 0.065, 0.05, 0.96)
-	f:SetBackdropBorderColor(0.42, 0.34, 0.15, 1)
+	f:SetBackdropColor(0.08, 0.065, 0.05, 1)
+	f:SetBackdropBorderColor(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 
 	-- Position: rechts neben dem Hauptfenster (Oberkanten gleich), bei zu wenig Platz links davon
 	local db = SexyQuestHelperDB.helpMode
@@ -2491,12 +2918,15 @@ local function CreateHelpUI()
 	f.band:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
 	f.band:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -3)
 	f.band:SetHeight(BAND_H - 3)
-	f.band:SetColorTexture(0.15, 0.12, 0.07, 1)
+	f.band:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 	f.title = f:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
+	if SexyEditModeUI and SexyEditModeUI.Style and SexyEditModeUI.Style.SpaceTitle then SexyEditModeUI.Style:SpaceTitle(f.title) end
 	f.title:SetPoint("TOPLEFT", 12, -9)
 	f.title:SetText(T("Mitspielern helfen", "Help your group"))
 
 	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	-- ohne Schließen-Kreuz (bleibt versteckt, auch wenn der Code es zeigen will)
+	close:Hide(); close.Show = function() end; close.SetShown = function() end
 	close:SetPoint("TOPRIGHT", 2, 2)
 	f.closeBtn = close
 	close:SetScript("OnClick", function()
@@ -2522,9 +2952,9 @@ local function CreateHelpUI()
 			{ type = "check", name = T("Kopfzeile ausblenden", "Hide header"),
 				get = function() return cfg.hideHeaderHelp end,
 				set = function(v) cfg.hideHeaderHelp = v and true or false; RefreshHelp() end },
-			MV.Spec("showButtons"), MV.Spec("showAvatar"), MV.Spec("showStatus"), MV.Spec("showAccent"), MV.Spec("showChecks"), MV.Spec("showCounts"),
+			MV.Spec("showButtons"), MV.Spec("showAvatar"), MV.Spec("showStatus"), MV.Spec("showLevel"), MV.Spec("colorLevel"), MV.Spec("showAccent"), MV.Spec("showChecks"), MV.Spec("showCounts"),
 			MV.Spec("showBars"),
-			MV.Div("size"), MV.Spec("width"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("bandH"), MV.Spec("avatarSize"), MV.Spec("accentW"),
+			MV.Div("size"), MV.Spec("width"), MV.Spec("maxHeightHelp"), MV.Spec("rowH"), MV.Spec("cardGap"), MV.Spec("bandH"), MV.Spec("avatarSize"), MV.Spec("accentW"),
 			MV.Spec("barH"),
 			MV.Div("font"), MV.Spec("fontDelta"),
 			MV.Div("colors"), MV.Spec("opacity"), MV.Spec("bgColor"), MV.Spec("borderColor"),
@@ -2560,9 +2990,12 @@ function RefreshHelp()
 
 	MV.SetHeader(helpUI, cfg.hideHeaderHelp)
 	local y = MV.Head(helpUI) + 8
+	local base = MV.Head(helpUI)
+	MV.EnsureScroll(helpUI)
 	-- Kleine Ansicht: nur Titelband und eine Zeile
 	local shown = entries
-	if MV.IsMin("minHelp") then
+	local mini = MV.IsMin("minHelp")
+	if mini then
 		shown = {}
 		MV.HideSummary(helpUI)
 		-- wer braucht was: je Mitspieler eine Zeile, darunter seine Quests (wie die Zielzeilen in "Quests in der Nähe")
@@ -2574,7 +3007,7 @@ function RefreshHelp()
 				-- "Quests in der Nähe"; ohne Einzelziele steht dort der Gesamtfortschritt (HelpGoals)
 				custom[#custom + 1] = { help = true, id = e.id, title = e.title, ready = e.ready }
 				for _, g in ipairs(HelpGoals(e) or {}) do
-					custom[#custom + 1] = { id = e.id, goal = true, indent = true, name = g.name, count = g.count or "", done = g.done, itemIcon = g.itemIcon }
+					custom[#custom + 1] = { id = e.id, goal = true, indent = true, name = g.name, count = g.count or "", done = g.done, itemIcon = g.itemIcon, itemId = g.itemId, npcId = g.npcId }
 				end
 			elseif e.text then custom[#custom + 1] = { none = true, text = e.text } end
 		end
@@ -2587,8 +3020,7 @@ function RefreshHelp()
 		local row = GetHelpRow(i)
 		local goals = e.kind == "quest" and HelpGoals(e) or nil
 		if e.kind == "header" and i > 1 then y = y + CARD_GAP end
-		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", helpUI, "TOPLEFT", 12, -y)
+		MV.PlaceRow(helpUI, row, 12, y, base)
 		row:SetWidth(WIDTH - 24)
 		row:Show()
 		local h = ConfigureHelpRow(row, e, goals)
@@ -2599,6 +3031,7 @@ function RefreshHelp()
 
 	-- Oberkante bleibt stehen (wie beim Hauptfenster)
 	local newHeight = y + 12
+	if mini then helpUI.scroll:Hide() else newHeight = MV.FinishScroll(helpUI, base, y, cfg.maxHeightHelp) end
 	local db = SexyQuestHelperDB.helpMode
 	if db and db.x and db.y and not SEM:IsMoving(helpUI) then
 		SEM:SetPosition(helpUI, db.x, db.y - (newHeight - (db.anchoredHeight or newHeight)))
@@ -2621,7 +3054,7 @@ local NEAR_ROW_H = 26   -- Kopfzeile einer Quest
 -- (fontDelta) bleibt die eigene. Die eigenen Werte bleiben gespeichert.
 MV.STYLE_KEYS = { opacity = true, bgColor = true, borderColor = true }
 MV.BACKDROP = {
-	bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+	bgFile = "Interface\\Buttons\\WHITE8x8",
 	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 	edgeSize = 12,
 	insets = { left = 3, right = 3, top = 3, bottom = 3 },
@@ -2668,7 +3101,8 @@ function MV.ApplySizes()
 	local titleFont = st and st.titleFont or LoadFont(TITLE_FONT_FILE)
 	local textFont = st and st.textFont or LoadFont("Inter.ttf")
 	local td = st and (st.titleDelta or 0) or d   -- Überschriften: eigener Unterschied im gemeinsamen Stil
-	if SexyQuestHelperTitle then SexyQuestHelperTitle:SetFont(titleFont, 14 + td, "") end
+	if SexyQuestHelperTitle then SexyQuestHelperTitle:SetFont(titleFont, 14 + td, "OUTLINE") end
+	if SexyQuestHelperBanner then SexyQuestHelperBanner:SetFont(titleFont, 14 + td, "") end
 	if SexyQuestHelperText then SexyQuestHelperText:SetFont(textFont, 13 + d, "") end
 	if SexyQuestHelperSmall then SexyQuestHelperSmall:SetFont(textFont, 11 + d, "") end
 	for _, f in ipairs({ ui, helpUI, nearUI }) do
@@ -2678,9 +3112,11 @@ function MV.ApplySizes()
 			f:SetBackdrop(st and st.backdrop or MV.BACKDROP)
 			f:SetBackdropColor(cfg.bgColor.r, cfg.bgColor.g, cfg.bgColor.b, cfg.opacity)
 			f:SetBackdropBorderColor(cfg.borderColor.r, cfg.borderColor.g, cfg.borderColor.b, st and st.borderColor[4] or 1)
+			SEM.Style:Window(f, st ~= nil)
 			if f.band then
 				f.band:SetHeight(BAND_H - 3)
-				f.band:SetColorTexture(0.15, 0.12, 0.07, cfg.opacity)
+				local bandc = st and st.band or { 0.15, 0.12, 0.07 }
+				f.band:SetColorTexture(bandc[1], bandc[2], bandc[3], cfg.opacity)
 				f.title:ClearAllPoints()
 				f.title:SetPoint("LEFT", f.band, "LEFT", 9, 0)
 				if f.zoneBg then
@@ -2689,7 +3125,7 @@ function MV.ApplySizes()
 				end
 				if f.minFrame then
 					f.minFrame:ClearAllPoints()
-					f.minFrame:SetPoint("RIGHT", f.band, "RIGHT", -29, 0)
+					f.minFrame:SetPoint("RIGHT", f.band, "RIGHT", -8, 0)
 				end
 			end
 		end
@@ -2720,6 +3156,8 @@ MV.NEW = {
 	fontDelta = { "slider", "Schriftgröße", "Font size", -2, 4, 1, 1, function(v) return (v > 0 and "+" or "") .. v end },
 	bandH = { "slider", "Höhe der Titelleiste", "Height of the title band", 26, 40, 1, 1, function(v) return v .. " px" end },
 	avatarSize = { "slider", "Größe des Klassensymbols", "Size of the class icon", 14, 28, 1, 1, function(v) return v .. " px" end },
+	maxHeightMain = { "slider", "Größte Höhe des Fensters (darüber scrollen)", "Largest window height (scroll beyond)", 150, 1000, 10, 1, function(v) return v .. " px" end },
+	maxHeightHelp = { "slider", "Größte Höhe des Fensters (darüber scrollen)", "Largest window height (scroll beyond)", 150, 1000, 10, 1, function(v) return v .. " px" end },
 	accentW = { "slider", "Breite des Farbstreifens", "Width of the colored stripe", 2, 8, 1, 1, function(v) return v .. " px" end },
 	glowAlpha = { "slider", "Stärke des Aufleuchtens", "Strength of the glow", 10, 80, 5, 100, function(v) return v .. " %" end },
 	showAvatar = { "check", "Klassensymbol der Mitspieler zeigen", "Show the class icon of the members" },
@@ -2731,6 +3169,11 @@ MV.NEW = {
 	showCounts = { "check", "Zähler der Ziele zeigen", "Show the counters of the goals" },
 	showButtons = { "check", "Knöpfe in der Titelleiste zeigen", "Show the buttons in the title band" },
 	showScroll = { "check", "Scrollbalken zeigen", "Show the scroll bar" },
+	showTags = { "check", "Gruppen- und Elite-Etiketten zeigen", "Show group and elite labels" },
+	showLevel = { "check", "Questlevel vor dem Titel zeigen", "Show the quest level in front of the title" },
+	colorLevel = { "check", "Titel nach Schwierigkeit färben", "Color the title by difficulty" },
+	turnBanner = { "check", "Nächste Abgabe als Banner oben zeigen", "Show the next turn-in as a banner on top" },
+	showArrow = { "check", "Richtungspfeil zum Ziel bzw. Abgabe-NPC zeigen", "Show a direction arrow to the goal or turn-in NPC" },
 	bgColor = { "color", "Hintergrundfarbe", "Background color" },
 	borderColor = { "color", "Randfarbe", "Border color" },
 	glowColor = { "color", "Farbe des Aufleuchtens", "Color of the glow", },
@@ -2898,6 +3341,7 @@ local function QuestPoints(id, wanted, zoneKey)
 	if cached and cached.zoneKey == zoneKey then return cached.points, cached.known end
 
 	local points = {}
+	local parts = {}          -- die Orte je Ziel der Quest (Kreaturen, Objekte, Gegenstände, Sammel-Kreaturen, in dieser Reihenfolge): damit lassen sich erledigte Ziele weglassen
 	local notes = {}          -- nur für /sqh near debug: warum eine Quest in der Instanz fehlt
 	local belongsHere = false -- die Quest selbst gehört laut QuestieDB zu dieser Instanz
 
@@ -2907,8 +3351,15 @@ local function QuestPoints(id, wanted, zoneKey)
 		local function npc(npcId) AddSpawns(points, NpcDB.Get(npcId, "spawns"), wanted) end
 		local function object(objectId) AddSpawns(points, ObjectDB.Get(objectId, "spawns"), wanted) end
 
-		for _, e in ipairs(obj[1] or {}) do npc(e[1]) end            -- Kreaturen
-		for _, e in ipairs(obj[2] or {}) do object(e[1]) end         -- Objekte
+		local function Part(fn)
+			local before = #points
+			fn()
+			local part = {}
+			for i = before + 1, #points do part[#part + 1] = points[i] end
+			parts[#parts + 1] = part
+		end
+		for _, e in ipairs(obj[1] or {}) do Part(function() npc(e[1]) end) end            -- Kreaturen
+		for _, e in ipairs(obj[2] or {}) do Part(function() object(e[1]) end) end         -- Objekte
 
 		-- In einer Instanz zählt ein Gegenstand nur, wenn mindestens die Hälfte seiner Droppquellen (mit bekannten
 		-- Spawns) dort lebt oder er nur wenige Quellen hat und eine davon dort. Sonst käme jede Quest in die Liste, deren Gegenstand irgendwo auch in der Instanz fällt
@@ -2931,16 +3382,18 @@ local function QuestPoints(id, wanted, zoneKey)
 		end
 
 		for _, e in ipairs(obj[3] or {}) do                          -- Gegenstaende: ueber ihre Droppquellen
-			local npcs = ItemDB.Get(e[1], "npcDrops") or {}
-			if not wanted.instanceID or ItemMostlyHere(npcs, e[1]) then
-				for i = 1, math.min(#npcs, 40) do npc(npcs[i]) end
-				local objects = ItemDB.Get(e[1], "objectDrops") or {}
-				for i = 1, math.min(#objects, 20) do object(objects[i]) end
-			end
+			Part(function()
+				local npcs = ItemDB.Get(e[1], "npcDrops") or {}
+				if not wanted.instanceID or ItemMostlyHere(npcs, e[1]) then
+					for i = 1, math.min(#npcs, 40) do npc(npcs[i]) end
+					local objects = ItemDB.Get(e[1], "objectDrops") or {}
+					for i = 1, math.min(#objects, 20) do object(objects[i]) end
+				end
+			end)
 		end
 
 		for _, e in ipairs(obj[5] or {}) do                          -- Sammel-Kreaturen (Kill Credit)
-			for _, n in ipairs(e[1] or {}) do npc(n) end
+			Part(function() for _, n in ipairs(e[1] or {}) do npc(n) end end)
 		end
 
 		local trigger = QuestDB.Get(id, "triggerEnd")                -- Erkundungsbereich
@@ -2957,7 +3410,7 @@ local function QuestPoints(id, wanted, zoneKey)
 		for _, c in ipairs(learned[zoneKey]) do points[#points + 1] = c end
 	end
 
-	ST.pointsCache[id] = { zoneKey = zoneKey, points = points, known = known, notes = notes }
+	ST.pointsCache[id] = { zoneKey = zoneKey, points = points, known = known, notes = notes, parts = parts }
 	return points, known
 end
 
@@ -2973,6 +3426,894 @@ local function ZoneMap()
 		if not info then return end
 		if info.mapType == zoneType then return mapID, info.name end
 		mapID = info.parentMapID
+	end
+end
+
+-- Kleinste Entfernung (Meter) von der Position px, py (0-1 auf der Zonenkarte) zu den Punkten (Prozent der Karte) und dieser
+-- Punkt (x, y in Prozent); nil ohne Punkte
+function MV.Closest(points, px, py, width, height)
+	local best, bx, by
+	for _, c in ipairs(points or {}) do
+		local dx, dy = (px - c[1] / 100) * width, (py - c[2] / 100) * height
+		local d = math.sqrt(dx * dx + dy * dy)
+		if not best or d < best then best, bx, by = d, c[1], c[2] end
+	end
+	return best, bx, by
+end
+
+-- Größe der Zonenkarte in Metern (ohne Angabe des Spiels ein üblicher Wert)
+function MV.MapSize(mapID)
+	if mapID and C_Map.GetMapWorldSize then
+		local w, h = C_Map.GetMapWorldSize(mapID)
+		if w and h and w > 0 and h > 0 then return w, h end
+	end
+	return 4000, 3000
+end
+
+;(function()   -- eigene Funktion: der Hauptteil dieser Datei hat fast 200 lokale Variablen (Lua erlaubt höchstens 200 gleichzeitig, auch die in do-Blöcken)
+-- Questgebiete ---------------------------------------------------------------------------------------------------------------------------
+-- Aus den Zielpunkten einer Quest (Prozent der Zonenkarte) werden Gebiete: Punkte, die höchstens AREA_LINK Meter auseinander liegen, gehören
+-- zu einem Gebiet (Mittelpunkt und Radius in Meter). Gemerkt je Quest, solange QuestPoints dieselbe Punktliste liefert.
+ST.areaCache = {}
+local AREA_SIDES = 32   -- Ecken des Umrisses (mehr = weichere Ecken)
+local AREA_LINK, AREA_MIN_R, AREA_PAD = 90, 20, 12   -- ähnliche Maße wie Polestar: Punkte bis 90 m Abstand bilden ein Gebiet
+function MV.Areas(id, points, w, h)
+	local c = ST.areaCache[id]
+	if c and c.points == points and c.w == w then return c.areas end
+	local areas = {}
+	local n = math.min(#points, 400)
+	local group, queue = {}, {}
+	for i = 1, n do
+		if not group[i] then
+			local members = { i }
+			group[i] = true
+			local head = 1
+			while head <= #members do
+				local a = points[members[head]]
+				head = head + 1
+				for j = 1, n do
+					if not group[j] then
+						local b = points[j]
+						local dx, dy = (a[1] - b[1]) / 100 * w, (a[2] - b[2]) / 100 * h
+						if dx * dx + dy * dy <= AREA_LINK * AREA_LINK then group[j] = true; members[#members + 1] = j end
+					end
+				end
+			end
+			local sx, sy = 0, 0
+			for _, m in ipairs(members) do sx, sy = sx + points[m][1], sy + points[m][2] end
+			local cx, cy = sx / #members, sy / #members
+			local r = 0
+			for _, m in ipairs(members) do
+				local dx, dy = (points[m][1] - cx) / 100 * w, (points[m][2] - cy) / 100 * h
+				r = math.max(r, math.sqrt(dx * dx + dy * dy))
+			end
+			-- Umriss: ein 32-Eck (AREA_SIDES; weiche Ecken), dessen Seiten die Zielpunkte (mit AREA_PAD Rand) von außen berühren; Ecken in Metern um die Mitte (Osten, Norden)
+			local ex, ny = {}, {}
+			for i, m in ipairs(members) do
+				ex[i] = (points[m][1] - cx) / 100 * w
+				ny[i] = -(points[m][2] - cy) / 100 * h
+			end
+			local hk = {}
+			for k = 1, AREA_SIDES do
+				local t = 2 * math.pi * (k - 1) / AREA_SIDES
+				local ux, uy = math.cos(t), math.sin(t)
+				local best = -math.huge
+				for i = 1, #members do best = math.max(best, ex[i] * ux + ny[i] * uy) end
+				hk[k] = math.max(AREA_MIN_R, best + AREA_PAD)
+			end
+			local poly = {}
+			local det = math.sin(2 * math.pi / AREA_SIDES)
+			for k = 1, AREA_SIDES do
+				local k2 = k % AREA_SIDES + 1
+				local t1, t2 = 2 * math.pi * (k - 1) / AREA_SIDES, 2 * math.pi * (k2 - 1) / AREA_SIDES
+				poly[2 * k - 1] = (hk[k] * math.sin(t2) - hk[k2] * math.sin(t1)) / det
+				poly[2 * k] = (math.cos(t1) * hk[k2] - math.cos(t2) * hk[k]) / det
+			end
+			areas[#areas + 1] = { x = cx, y = cy, r = math.max(AREA_MIN_R, r + AREA_PAD), count = #members, poly = poly }
+		end
+	end
+	ST.areaCache[id] = { points = points, w = w, areas = areas }
+	return areas
+end
+
+-- Farbe der Gebiete auf Karte und Minimap: dieselbe wie die des Strahls (Einstellung worldColor, mit Daylight UI dessen Akzent)
+function MV.AreaColor()
+	local accent = SEM.Style:AccentColor()
+	if accent then return accent end
+	local c = cfg.worldColor
+	return { c.r, c.g, c.b }
+end
+
+-- Steht die Quest jetzt wirklich noch im Questlog? Der letzte Scan kann veraltet sein: nach dem Abgeben meldet das Log die Quest noch einen Augenblick,
+-- und QUEST_LOG_UPDATE direkt nach einem Scan wird ignoriert. Darum hier live nachsehen (nicht gefragt = ja). Nur der Logplatz zählt: "schon einmal abgeschlossen"
+-- (IsQuestFlaggedCompleted) gilt auch für wiederholbare Quests, die gerade wieder im Log stehen.
+-- Ist die Quest erfüllt (alle Ziele geschafft, bereit zur Abgabe)? Live gefragt, nicht erst nach dem nächsten Scan.
+function MV.IsReady(id)
+	if C_QuestLog and C_QuestLog.ReadyForTurnIn then return C_QuestLog.ReadyForTurnIn(id) and true or false end
+	if C_QuestLog and C_QuestLog.IsComplete then return C_QuestLog.IsComplete(id) and true or false end
+	return false
+end
+
+function MV.InLog(id)
+	local idx
+	if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then idx = C_QuestLog.GetLogIndexForQuestID(id)
+	elseif GetQuestLogIndexByID then idx = GetQuestLogIndexByID(id) end
+	if idx == nil then return true end
+	return idx > 0
+end
+
+-- Die Orte einer Quest ohne die Orte erledigter Ziele (z. B. Gegenstand schon gesammelt, das Monster noch nicht). Das geht, wenn QuestieDB und
+-- Questlog gleich viele Ziele kennen (Reihenfolge: Kreaturen, Objekte, Gegenstände, Sammel-Kreaturen); sonst gelten alle Orte. Die gefilterte Liste
+-- wird je Stand der Ziele gemerkt, damit MV.Areas sie nicht jedes Mal neu rechnet.
+function MV.OpenPoints(id, points)
+	local c = ST.pointsCache[id]
+	local parts = c and c.parts
+	local goals = myProgress[id] and myProgress[id].goals
+	if not (parts and goals and #parts > 0 and #parts == #goals) then return points end
+	local mask, any = {}, false
+	for j, g in ipairs(goals) do
+		local done = g.finished or ((g.need or 0) > 0 and (g.have or 0) >= g.need)
+		mask[j] = done and "1" or "0"
+		if done then any = true end
+	end
+	if not any then return points end
+	local key = table.concat(mask)
+	c.open = c.open or {}
+	local f = c.open[key]
+	if not f then
+		f = {}
+		for j, part in ipairs(parts) do
+			if mask[j] == "0" then for _, pt in ipairs(part) do f[#f + 1] = pt end end
+		end
+		c.open[key] = f
+	end
+	return f
+end
+
+-- Offene (nicht fertige, nicht ausgeblendete) Quests des Gebiets mit ihren Gebieten: { { id, areas }, ... }, dazu Karte, Spielerposition und Größe
+function MV.QuestAreaList()
+	local mapID, mapName = ZoneMap()
+	if not mapID then return nil end
+	local w, h = MV.MapSize(mapID)
+	local wanted = Wanted(mapID, GetRealZoneText(), mapName)
+	local out = {}
+	for id in pairs(myLogIds) do
+		if not IsQuestHidden(id) and MV.InLog(id) then
+			local p = myProgress[id]
+			if not (p and p.ready) and not MV.IsReady(id) then
+				local points = QuestPoints(id, wanted, mapID)
+				if points then points = MV.OpenPoints(id, points) end
+				if points and #points > 0 then out[#out + 1] = { id = id, areas = MV.Areas(id, points, w, h) } end
+			end
+		end
+	end
+	return out, mapID, w, h
+end
+
+-- Das nächste Gebiet, in das man laufen muss (egal wie weit weg; innerhalb eines Gebiets gilt es als erreicht): Eintrag für den Strahl
+function MV.PickArea()
+	local list, mapID, w, h = MV.QuestAreaList()
+	if not list then return nil end
+	local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+	local px, py
+	if pos then px, py = pos:GetXY() end
+	if not (px and py) or (px == 0 and py == 0) then return nil end
+	local best
+	for _, q in ipairs(list) do
+		for _, a in ipairs(q.areas) do
+			local dx, dy = (px - a.x / 100) * w, (py - a.y / 100) * h
+			local edge = math.sqrt(dx * dx + dy * dy) - a.r
+			if edge > 0 and (not best or edge < best.dist) then
+				best = { id = q.id, dist = edge, area = true, radius = a.r, turnIn = QuestName(q.id), target = { map = mapID, x = a.x, y = a.y } }
+			end
+		end
+	end
+	return best
+end
+
+-- Hervorhebung eines Gebiets unter der Maus: hellere Farbe (zur Hälfte Richtung Weiß), dazu kräftigere Füllung und doppelt so breiter Rand
+local brightCache = {}
+function MV.Bright(col)
+	local b = brightCache
+	b[1], b[2], b[3] = col[1] + (1 - col[1]) * 0.5, col[2] + (1 - col[2]) * 0.5, col[3] + (1 - col[3]) * 0.5
+	return b
+end
+
+-- Kreise auf der Weltkarte (Einstellung mapAreas) ------------------------------------------------------------------------------------------
+local mapPolys = {}
+-- Mit dem Addon OpenMap steht auf der Weltkarte eine zusammengesetzte Weltkarte (OpenMapAPI): ein Punkt der Zone liegt dann nicht mehr an seinem
+-- Prozentwert der Kartenfläche, sondern dort, wo OpenMapAPI.CanvasFromWorldPos ihn hinlegt (Anteile der Fläche, auch darüber hinaus). Und
+-- map:GetMapID() meint dann das, was unter der Mitte der Ansicht liegt, nicht unbedingt unsere Zone.
+local function OpenMapProjector()
+	local O = _G.OpenMapAPI
+	if type(O) ~= "table" or type(O.CanvasFromWorldPos) ~= "function" or type(O.IsStitched) ~= "function" then return nil end
+	local ok, stitched = pcall(O.IsStitched)
+	if not (ok and stitched) or not (C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return nil end
+	return O
+end
+function MV.UpdateMapAreas()
+	local map = _G.WorldMapFrame
+	local canvas = map and ((map.GetCanvas and map:GetCanvas()) or (map.ScrollContainer and map.ScrollContainer.Child))
+	if not canvas then return end
+	if not MV.mapLayer then
+		MV.mapLayer = CreateFrame("Frame", nil, canvas)
+		MV.mapLayer:SetAllPoints(canvas)
+	end
+	local used = 0
+	-- Mit dem Addon UnrealWorld zeichnet dessen Ebene (MV.UWDraw) die Flächen, nicht diese Funktion; hier nur anstoßen, wenn sich etwas geändert hat
+	if MV.UWActive() then
+		for i = 1, #mapPolys do for _, t in ipairs(mapPolys[i]) do t:Hide() end end
+		local stamp = tostring(MV.hoverKey or "") .. "|" .. tostring(MV.areaRev or 0)
+		if stamp ~= MV.uwStamp then
+			MV.uwStamp = stamp
+			pcall(_G.UnrealWorldAPI.Refresh)
+		end
+		return
+	end
+	if cfg.worldArea and cfg.mapAreas ~= false and map:IsShown() and map.GetMapID then   -- die Flächen gehören zum Gebiets-Schalter (Knopf im Titelband)
+		local O = OpenMapProjector()
+		local list, mapID, w, h = MV.QuestAreaList()
+		if list and (O or map:GetMapID() == mapID) then
+			local level = canvas:GetFrameLevel() + 4
+			if O and type(O.ArtTopLevel) == "function" then   -- über der Karte von OpenMap
+				local ok, top = pcall(O.ArtTopLevel)
+				if ok and type(top) == "number" and top + 1 > level then level = top + 1 end
+			end
+			MV.mapLayer:SetFrameLevel(level)
+			local cw, ch = canvas:GetWidth(), canvas:GetHeight()
+			local col = MV.AreaColor()
+			-- Randbreite: 1,5 Bildschirmpixel, in Einheiten der Kartenfläche (sie wird beim Zoomen skaliert)
+			local ratio = canvas:GetEffectiveScale() / UIParent:GetEffectiveScale()
+			local rim = 1.5 / math.max(0.05, ratio)
+			local vx, vy = MV.polyX, MV.polyY
+			local hits = {}
+			MV.mapHits = hits
+			-- Punkt der Zone (Prozent) -> Kartenfläche (Einheiten von links oben, y nach unten negativ)
+			local function Project(xp, yp)
+				if not O then return xp / 100 * cw, -yp / 100 * ch end
+				local c, pos = C_Map.GetWorldPosFromMapPos(mapID, CreateVector2D(xp / 100, yp / 100))
+				if not c or not pos then return nil end
+				local wx, wy = pos.x, pos.y
+				local ok, u, v = pcall(O.CanvasFromWorldPos, c, wx, wy)
+				if ok and type(u) == "number" and type(v) == "number" then return u * cw, -v * ch end
+			end
+			for _, q in ipairs(list) do
+				for _, a in ipairs(q.areas) do
+					if a.poly then
+						local cx, cy = Project(a.x, a.y)
+						local n, good = #a.poly / 2, cx ~= nil
+						if good then
+							for i = 1, n do
+								local x, y = Project(a.x + a.poly[2 * i - 1] / w * 100, a.y - a.poly[2 * i] / h * 100)
+								if not x then good = false; break end
+								vx[i], vy[i] = x - cx, y - cy
+							end
+						end
+						if good then
+							used = used + 1
+							local entry = mapPolys[used]
+							if not entry then entry = {}; mapPolys[used] = entry end
+							local hot = MV.hoverIds and MV.hoverIds[q.id]
+							MV.DrawPoly(entry, n, MV.mapLayer, canvas, "TOPLEFT", cx, cy, hot and MV.Bright(col) or col, hot and rim * 2 or rim, hot and 0.5 or nil, hot and 1 or nil)
+							-- Umriss in Einheiten der Kartenfläche (von links oben, y nach oben negativ) für die Mausprüfung
+							local pts = {}
+							for i = 1, n do pts[2 * i - 1], pts[2 * i] = cx + vx[i], cy + vy[i] end
+							hits[#hits + 1] = { id = q.id, pts = pts }
+						end
+					end
+				end
+			end
+		end
+	end
+	if used == 0 then MV.mapHits = nil end
+	for i = used + 1, #mapPolys do
+		for _, t in ipairs(mapPolys[i]) do t:Hide() end
+	end
+end
+
+-- UnrealWorld (Karte der Weltkarte mit freiem Zoom): das Addon hat eine Schnittstelle für Ebenen (UnrealWorldAPI.RegisterLayer). Seine draw-Funktion
+-- bekommt view mit view.ToCanvas(Karte, u, v) -> x, y auf der Kartenfläche (von links oben, y nach unten); die Flächen werden dort wie auf der
+-- normalen Weltkarte als Vielecke gezeichnet und für Maus und Tooltip in MV.mapHits abgelegt.
+local uwPolys = {}
+function MV.UWActive()
+	local uw = _G.UnrealWorldAPI
+	if not (uw and uw.IsActive and uw.RegisterLayer and MV.uwRegistered) then return false end
+	local ok, on = pcall(uw.IsActive)
+	return ok and on and true or false
+end
+function MV.UWHide()
+	for i = 1, #uwPolys do for _, t in ipairs(uwPolys[i]) do t:Hide() end end
+	MV.mapHits = nil
+end
+function MV.UWDraw(view)
+	if not (cfg.worldArea and cfg.mapAreas ~= false and view and view.canvas and view.ToCanvas) then return MV.UWHide() end
+	local list, mapID, w, h = MV.QuestAreaList()
+	if not list then return MV.UWHide() end
+	if not MV.uwLayer or MV.uwLayer:GetParent() ~= view.canvas then
+		MV.uwLayer = CreateFrame("Frame", nil, view.canvas)
+		MV.uwLayer:SetAllPoints(view.canvas)
+	end
+	MV.uwLayer:SetFrameLevel(math.max(1, (view.level or 1) + 3))
+	local rim = 1.5 * (view.px or 1)   -- 1,5 Bildschirmpixel in Einheiten der Kartenfläche
+	local vx, vy = MV.polyX, MV.polyY
+	local col = MV.AreaColor()
+	local hits, used = {}, 0
+	for _, q in ipairs(list) do
+		for _, a in ipairs(q.areas) do
+			if a.poly then
+				local cx, cy = view.ToCanvas(mapID, a.x / 100, a.y / 100)
+				local n, good = #a.poly / 2, cx ~= nil
+				if good then
+					for i = 1, n do
+						local x, y = view.ToCanvas(mapID, (a.x + a.poly[2 * i - 1] / w * 100) / 100, (a.y - a.poly[2 * i] / h * 100) / 100)
+						if not x then good = false; break end
+						vx[i], vy[i] = x - cx, -(y - cy)   -- y nach oben
+					end
+				end
+				if good then
+					used = used + 1
+					local entry = uwPolys[used]
+					if not entry then entry = {}; uwPolys[used] = entry end
+					local hot = MV.hoverIds and MV.hoverIds[q.id]
+					MV.DrawPoly(entry, n, MV.uwLayer, view.canvas, "TOPLEFT", cx, -cy, hot and MV.Bright(col) or col, hot and rim * 2 or rim, hot and 0.5 or nil, hot and 1 or nil)
+					local pts = {}
+					for i = 1, n do pts[2 * i - 1], pts[2 * i] = cx + vx[i], -cy + vy[i] end
+					hits[#hits + 1] = { id = q.id, pts = pts }
+				end
+			end
+		end
+	end
+	MV.mapHits = used > 0 and hits or nil
+	for i = used + 1, #uwPolys do for _, t in ipairs(uwPolys[i]) do t:Hide() end end
+end
+function MV.RegisterUW()
+	local uw = _G.UnrealWorldAPI
+	if MV.uwRegistered or not (uw and uw.RegisterLayer) then return end
+	MV.uwRegistered = true
+	pcall(uw.RegisterLayer, "SexyQuestHelper", MV.UWDraw, MV.UWHide)
+end
+
+-- Kreise auf der Minimap (Einstellung minimapAreas): die Minimap zeigt einen Umkreis um den Spieler; ein Gebiet liegt dort, wo seine Mitte
+-- (Meter Unterschied zur Spielerposition) im Maßstab der Minimap liegt. Dreht sich die Minimap (rotateMinimap), dreht der Versatz mit.
+-- Sichtradius in Meter: C_Minimap.GetViewRadius, sonst die Tabelle der Zoomstufen (Durchmesser in Metern, draußen / in Gebäuden).
+local MINI_DIAMETER = {
+	outdoor = { [0] = 466.67, 400, 333.33, 266.67, 200, 133.33 },
+	indoor = { [0] = 300, 240, 180, 120, 80, 50 },
+}
+function MV.MinimapRadius()
+	if C_Minimap and C_Minimap.GetViewRadius then
+		local ok, r = pcall(C_Minimap.GetViewRadius)
+		if ok and type(r) == "number" and r > 0 then return r end
+	end
+	local zoom = Minimap:GetZoom() or 0
+	local set = (IsIndoors and IsIndoors()) and MINI_DIAMETER.indoor or MINI_DIAMETER.outdoor
+	return (set[zoom] or set[0]) / 2
+end
+
+-- Ein Gebiet ist ein Vieleck aus einfarbigen Texturen, deren Ecken SetVertexOffset an die Punkte des Umrisses schiebt: die Fläche aus Vierecken (ab der
+-- ersten Ecke gefächert), der Rand aus einem Viereck je Seite, immer genau MINI_RIM Pixel breit, unabhängig von der Größe des Gebiets.
+local MINI_RIM, MINI_FILL, MINI_EDGE = 1.5, 0.16, 0.85
+local miniPolys, miniList, miniListAt, miniTick = {}, nil, 0, 0
+-- Gebietsliste der Minimap verwerfen (nächster Durchlauf rechnet neu); gerufen, wenn sich ein Quest-Stand ändert
+function MV.InvalidateAreas() miniList = nil; miniTick = 0; MV.areaRev = (MV.areaRev or 0) + 1 end
+local vx, vy, ix, iy = {}, {}, {}, {}   -- Umriss und nach innen versetzter Umriss (Einheiten um die Mitte, y nach oben)
+MV.polyX, MV.polyY = vx, vy   -- Eckpunkte, die der Aufrufer vor MV.DrawPoly füllt
+local function MiniPiece(entry, n, layer)
+	local t = entry[n]
+	if not t then
+		t = layer:CreateTexture(nil, "ARTWORK")
+		t:SetTexture("Interface/Buttons/WHITE8x8")
+		if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false) end
+		if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
+		entry[n] = t
+	end
+	return t
+end
+local function Bend(t, hw, hh, ax, ay, bx, by, cx, cy, dx, dy)
+	t:SetVertexOffset(1, ax + hw, ay - hh)
+	t:SetVertexOffset(3, bx - hw, by - hh)
+	t:SetVertexOffset(4, cx - hw, cy + hh)
+	t:SetVertexOffset(2, dx + hw, dy + hh)
+end
+-- n Ecken in MV.polyX / MV.polyY (Einheiten des Rahmens, y nach oben); Mitte des Gebiets bei (px, py) von anchor/point; rim = Randbreite
+function MV.DrawPoly(entry, n, layer, anchor, point, px, py, col, rim, fillA, edgeA)
+	fillA, edgeA = fillA or MINI_FILL, edgeA or MINI_EDGE
+	local hw, hh = 1, 1
+	for i = 1, n do hw, hh = math.max(hw, math.abs(vx[i])), math.max(hh, math.abs(vy[i])) end
+	-- Rand nach innen: jede Ecke entlang der Winkelhalbierenden der beiden Seitennormalen
+	local nxp, nyp
+	do
+		local dx, dy = vx[1] - vx[n], vy[1] - vy[n]
+		local len = math.sqrt(dx * dx + dy * dy)
+		nxp, nyp = dy / len, -dx / len
+	end
+	for i = 1, n do
+		local j = i % n + 1
+		local dx, dy = vx[j] - vx[i], vy[j] - vy[i]
+		local len = math.sqrt(dx * dx + dy * dy)
+		local nx, ny = dy / len, -dx / len     -- nach außen (Umriss gegen den Uhrzeigersinn)
+		local k = rim / (1 + nxp * nx + nyp * ny)
+		ix[i], iy[i] = vx[i] - (nxp + nx) * k, vy[i] - (nyp + ny) * k
+		nxp, nyp = nx, ny
+	end
+	local used = 0
+	local function Place(t)
+		t:ClearAllPoints()
+		t:SetPoint("CENTER", anchor, point, px, py)
+		t:SetSize(2 * hw, 2 * hh)
+	end
+	for k = 2, n - 1, 2 do   -- Fläche
+		local k2 = k + 2 > n and n or k + 2
+		used = used + 1
+		local t = MiniPiece(entry, used, layer)
+		Place(t)
+		Bend(t, hw, hh, ix[1], iy[1], ix[k], iy[k], ix[k + 1], iy[k + 1], ix[k2], iy[k2])
+		t:SetVertexColor(col[1], col[2], col[3], fillA)
+		t:Show()
+	end
+	for i = 1, n do   -- Rand
+		local j = i % n + 1
+		used = used + 1
+		local t = MiniPiece(entry, used, layer)
+		Place(t)
+		Bend(t, hw, hh, vx[i], vy[i], vx[j], vy[j], ix[j], iy[j], ix[i], iy[i])
+		t:SetVertexColor(col[1], col[2], col[3], edgeA)
+		t:Show()
+	end
+	for i = used + 1, #entry do entry[i]:Hide() end
+end
+local function MiniUpdate(self, elapsed)
+	miniTick = miniTick - elapsed
+	if miniTick > 0 then return end
+	miniTick = 0.07
+	local used = 0
+	if cfg.worldArea and cfg.minimapAreas ~= false and Minimap:IsVisible() and MV.miniLayer then   -- die Flächen gehören zum Gebiets-Schalter (Knopf im Titelband)
+		local now = GetTime()
+		if not miniList or now - miniListAt > 1 then
+			miniList = { MV.QuestAreaList() }
+			miniListAt = now
+		end
+		local list, mapID, w, h = miniList[1], miniList[2], miniList[3], miniList[4]
+		local pos = list and C_Map.GetPlayerMapPosition(mapID, "player")
+		local px, py
+		if pos then px, py = pos:GetXY() end
+		if px and py and not (px == 0 and py == 0) then
+			local radius = MV.MinimapRadius()
+			local k = Minimap:GetWidth() / (2 * radius)   -- Pixel je Meter
+			local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
+			local facing = rotate and GetPlayerFacing and GetPlayerFacing() or 0
+			local cs, sn = math.cos(facing), math.sin(facing)
+			local col = MV.AreaColor()
+			local hits = {}
+			MV.miniHits = hits
+			for _, q in ipairs(list) do
+				for _, a in ipairs(q.areas) do
+					local x, y = (a.x / 100 - px) * w, -(a.y / 100 - py) * h   -- Meter nach Osten, nach Norden
+					if rotate then x, y = x * cs + y * sn, -x * sn + y * cs end
+					if a.poly and math.sqrt(x * x + y * y) < radius + a.r then   -- nur Gebiete, die in der Minimap sichtbar sind
+						used = used + 1
+						local entry = miniPolys[used]
+						if not entry then entry = {}; miniPolys[used] = entry end
+						local n = #a.poly / 2
+						for i = 1, n do
+							local ox, oy = a.poly[2 * i - 1], a.poly[2 * i]
+							if rotate then ox, oy = ox * cs + oy * sn, -ox * sn + oy * cs end
+							vx[i], vy[i] = ox * k, oy * k
+						end
+						local hot = MV.hoverIds and MV.hoverIds[q.id]
+						MV.DrawPoly(entry, n, MV.miniLayer, Minimap, "CENTER", x * k, y * k, hot and MV.Bright(col) or col, hot and MINI_RIM * 2 or MINI_RIM, hot and 0.5 or nil, hot and 1 or nil)
+						-- Umriss relativ zur Mitte der Minimap (y nach oben) für die Mausprüfung
+						local pts = {}
+						for i = 1, n do pts[2 * i - 1], pts[2 * i] = x * k + vx[i], y * k + vy[i] end
+						hits[#hits + 1] = { id = q.id, pts = pts }
+					end
+				end
+			end
+		end
+	end
+	if used == 0 then MV.miniHits = nil end
+	for i = used + 1, #miniPolys do
+		for _, t in ipairs(miniPolys[i]) do t:Hide() end
+	end
+end
+
+do
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("PLAYER_LOGIN")
+	f:SetScript("OnEvent", function()
+		if not Minimap then return end
+		-- die Kreise liegen in einem Rahmen, der an der Minimap abschneidet
+		MV.miniLayer = CreateFrame("Frame", nil, Minimap)
+		MV.miniLayer:SetAllPoints(Minimap)
+		MV.miniLayer:SetFrameLevel(Minimap:GetFrameLevel() + 2)
+		MV.miniLayer:SetClipsChildren(true)
+		MV.miniLayer:SetScript("OnUpdate", MiniUpdate)
+	end)
+end
+
+-- Maus über einem Gebiet (Weltkarte und Minimap) ----------------------------------------------------------------------------------------
+-- Texturen nehmen keine Mausereignisse an, und ein mausfähiger Rahmen über der Karte finge deren Klicks ab: ein kurzer Takt vergleicht darum die
+-- Mausposition mit den Umrissen (Punkt im Vieleck). Ein Gebiet unter der Maus leuchtet stärker, ein Tooltip nennt Quest und Ziele; ein
+-- Tooltip eines anderen Fensters (Pin der Karte) bleibt unangetastet.
+local function InPoly(pts, x, y)
+	local n, inside = #pts / 2, false
+	local j = n
+	for i = 1, n do
+		local xi, yi, xj, yj = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
+		if (yi > y) ~= (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi then inside = not inside end
+		j = i
+	end
+	return inside
+end
+
+local function HitIds(hits, x, y)
+	local ids
+	for _, hit in ipairs(hits or {}) do
+		if InPoly(hit.pts, x, y) then
+			ids = ids or {}
+			ids[#ids + 1] = hit.id
+		end
+	end
+	return ids
+end
+
+local function ShowAreaTip(owner, ids)
+	if GameTooltip:IsShown() and GameTooltip:GetOwner() ~= owner then return end
+	GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+	for n, id in ipairs(ids) do
+		if n > 1 then GameTooltip:AddLine(" ") end
+		GameTooltip:AddLine(QuestName(id), 1, 0.82, 0.3)
+		local p = myProgress[id]
+		for _, text in ipairs(p and p.objs or {}) do GameTooltip:AddLine(tostring(text), 0.9, 0.87, 0.78, true) end
+	end
+	if owner == MV.mapLayer then GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6) end
+	GameTooltip:Show()
+end
+
+function MV.HoverTick()
+	local ids, owner, surface
+	if cfg.worldArea then
+		local map = _G.WorldMapFrame
+		local sc = map and map:IsShown() and map.ScrollContainer
+		local canvas = map and ((map.GetCanvas and map:GetCanvas()) or (sc and sc.Child))
+		if canvas and MV.mapHits and sc and sc:IsMouseOver() and canvas:GetLeft() then
+			local mx, my = GetCursorPosition()
+			local scale = canvas:GetEffectiveScale()
+			ids = HitIds(MV.mapHits, mx / scale - canvas:GetLeft(), my / scale - canvas:GetTop())
+			owner, surface = MV.mapLayer, "map"
+		end
+		if not ids and MV.miniHits and Minimap:IsVisible() and Minimap:IsMouseOver() and MV.miniLayer then
+			local mx, my = GetCursorPosition()
+			local scale = Minimap:GetEffectiveScale()
+			local cx, cy = Minimap:GetCenter()
+			if cx then
+				ids = HitIds(MV.miniHits, mx / scale - cx, my / scale - cy)
+				owner, surface = MV.miniLayer, "mini"
+			end
+		end
+	end
+	-- Gebiet unter der Maus geändert: neu zeichnen (die Gebiete leuchten stärker)
+	local key = ids and table.concat(ids, ",") or ""
+	if key ~= (MV.hoverKey or "") then
+		MV.hoverKey = key
+		MV.hoverIds = {}
+		for _, id in ipairs(ids or {}) do MV.hoverIds[id] = true end
+		pcall(MV.UpdateMapAreas)
+		miniTick = 0
+	end
+	if ids and owner then
+		ShowAreaTip(owner, ids)
+		MV.tipOwner = owner
+	elseif MV.tipOwner then
+		if GameTooltip:GetOwner() == MV.tipOwner then GameTooltip:Hide() end
+		MV.tipOwner = nil
+	end
+end
+
+-- Diagnose zu /sqh hover: Maus über einem Gebiet der Minimap lassen und den Befehl eingeben (die Maus bleibt beim Tippen, wo sie ist)
+function MV.HoverDebug()
+	local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+	local list = MV.miniHits
+	say(("Gebiete: Minimap %d, Weltkarte %d; worldArea=%s, minimapAreas=%s, drehende Minimap=%s"):format(list and #list or 0, MV.mapHits and #MV.mapHits or 0,
+		tostring(cfg.worldArea), tostring(cfg.minimapAreas), tostring(GetCVar and GetCVar("rotateMinimap"))))
+	say("Minimap sichtbar: " .. tostring(Minimap:IsVisible()) .. ", Maus darüber: " .. tostring(Minimap:IsMouseOver()))
+	if list and #list > 0 then
+		local mx, my = GetCursorPosition()
+		local scale = Minimap:GetEffectiveScale()
+		local cx, cy = Minimap:GetCenter()
+		local x, y = mx / scale - cx, my / scale - cy
+		say(("Maus relativ zur Mitte der Minimap: %.0f, %.0f"):format(x, y))
+		for i, hit in ipairs(list) do
+			local x0, x1, y0, y1 = math.huge, -math.huge, math.huge, -math.huge
+			for j = 1, #hit.pts, 2 do
+				x0, x1 = math.min(x0, hit.pts[j]), math.max(x1, hit.pts[j])
+				y0, y1 = math.min(y0, hit.pts[j + 1]), math.max(y1, hit.pts[j + 1])
+			end
+			say(("Gebiet %d: Quest %s (%s), x %.0f bis %.0f, y %.0f bis %.0f, Maus darin: %s"):format(i, tostring(hit.id), tostring(QuestName(hit.id)), x0, x1, y0, y1, tostring(InPoly(hit.pts, x, y))))
+		end
+	end
+	-- Weltkarte: Maus über der Karte lassen
+	local map = _G.WorldMapFrame
+	if map and map:IsShown() then
+		local sc = map.ScrollContainer
+		local canvas = (map.GetCanvas and map:GetCanvas()) or (sc and sc.Child)
+		local hits = MV.mapHits
+		say(("Weltkarte offen, Gebiete gezeichnet: %d, Maus über der Karte: %s"):format(hits and #hits or 0, tostring(sc and sc:IsMouseOver())))
+		if canvas and canvas:GetLeft() and hits then
+			local mx, my = GetCursorPosition()
+			local scale = canvas:GetEffectiveScale()
+			local x, y = mx / scale - canvas:GetLeft(), my / scale - canvas:GetTop()
+			local inside = {}
+			for _, hit in ipairs(hits) do if InPoly(hit.pts, x, y) then inside[#inside + 1] = tostring(hit.id) end end
+			say(("Maus relativ zur Kartenfläche: %.0f, %.0f; darin: %s"):format(x, y, #inside > 0 and table.concat(inside, ",") or "kein Gebiet"))
+		end
+		local hot = {}
+		for id in pairs(MV.hoverIds or {}) do hot[#hot + 1] = tostring(id) end
+		say("hoverIds (leuchten): " .. (#hot > 0 and table.concat(hot, ",") or "keine"))
+	end
+	local owner = GameTooltip:GetOwner()
+	say("Tooltip sichtbar: " .. tostring(GameTooltip:IsShown()) .. ", Besitzer: " .. tostring(owner and (owner.GetName and owner:GetName()) or owner) .. "; hoverKey=" .. tostring(MV.hoverKey) .. ", tipOwner=" .. tostring(MV.tipOwner))
+end
+
+-- Blizzards eigene Questgebiete (Blobs) unterbinden (Einstellung hideBlobs): auf der Weltkarte die Pins der Vorlage QuestBlobPinTemplate
+-- (Füll- und Randdeckkraft 0; sie setzen ihre Werte selbst in OnUpdate, darum ein Haken), auf der Minimap die Ringe des Rahmens (Skala und Deckkraft 0).
+local blobsHooked = setmetatable({}, { __mode = "k" })
+local BLOB_RINGS = { "QuestBlob", "TaskBlob", "ArchBlob", "ScenarioBlob" }   -- ScenarioBlob: Escort- und Szenario-Quests (nur, wo der Client die Setter kennt)
+local ringsOwn
+function MV.ApplyBlobs()
+	local hide = cfg.hideBlobs ~= false
+	MV.blobsHidden = hide
+	-- Weltkarte
+	local map = _G.WorldMapFrame
+	if map and map.EnumeratePinsByTemplate then
+		for _, template in ipairs({ "QuestBlobPinTemplate", "ScenarioBlobPinTemplate" }) do
+			for b in map:EnumeratePinsByTemplate(template) do
+				if type(b.SetFillAlpha) == "function" then
+					if not blobsHooked[b] and b.HookScript then
+						blobsHooked[b] = true
+						b:HookScript("OnUpdate", function(self)
+							if MV.blobsHidden then self:SetFillAlpha(0); self:SetBorderAlpha(0); self:SetAlpha(0) end   -- auch die ganze Fläche des Pins: SetFillAlpha allein hat bei manchen Clients keine Wirkung
+						end)
+					end
+					if hide then b:SetFillAlpha(0); b:SetBorderAlpha(0); b:SetAlpha(0) else b:SetFillAlpha(128); b:SetBorderAlpha(192); b:SetAlpha(1) end
+				end
+			end
+		end
+	end
+	-- Minimap: Ring, Innenfläche und Außenfläche der Blobs (Quest, Aufgaben, Archäologie); die ursprünglichen Werte merken, damit sich das
+	-- Ausblenden zurücknehmen lässt
+	if Minimap then
+		local parts = { "RingAlpha", "RingScalar", "InsideAlpha", "OutsideAlpha" }
+		if not ringsOwn then
+			ringsOwn = {}
+			for _, kind in ipairs(BLOB_RINGS) do
+				ringsOwn[kind] = {}
+				for _, part in ipairs(parts) do
+					local get = Minimap["Get" .. kind .. part]
+					local ok, v = pcall(function() return get and get(Minimap) end)
+					ringsOwn[kind][part] = (ok and v ~= nil) and v or false
+				end
+			end
+		end
+		for _, kind in ipairs(BLOB_RINGS) do
+			for _, part in ipairs(parts) do
+				local set = Minimap["Set" .. kind .. part]
+				local own = ringsOwn[kind][part]
+				if set and (hide or own ~= false) then pcall(set, Minimap, hide and 0 or own) end
+			end
+		end
+	end
+end
+
+-- Karte geöffnet oder gewechselt: Kreise neu setzen (Texturen hängen an der Kartenfläche und folgen Zoom und Verschiebung selbst).
+-- Die Weltkarte ist ein Blizzard-Addon, das erst später geladen werden kann: die Haken kommen bei jedem geladenen Addon erneut und zusätzlich
+-- prüft ein Takt alle 0,4 s, solange die Karte offen ist.
+do
+	local hooked, reported
+	local function Hook()
+		if hooked or not _G.WorldMapFrame then return end
+		hooked = true
+		WorldMapFrame:HookScript("OnShow", function() MV.UpdateMapAreas(); pcall(MV.ApplyBlobs) end)
+		if WorldMapFrame.OnMapChanged then hooksecurefunc(WorldMapFrame, "OnMapChanged", function() MV.UpdateMapAreas(); pcall(MV.ApplyBlobs) end) end
+	end
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("PLAYER_LOGIN")
+	f:RegisterEvent("ADDON_LOADED")
+	-- Linksklick auf ein Gebiet der Weltkarte: die Quest anzeigen. Wie bei Polestar über GLOBAL_MOUSE_DOWN/UP und nicht über Skripte der Karte
+	-- (ein Skript auf der Karte kann ihren Code verunreinigen); ein Klick ist ein Loslassen nahe dem Drücken, über der Karte und nicht auf einem Knopf.
+	f:RegisterEvent("GLOBAL_MOUSE_DOWN")
+	f:RegisterEvent("GLOBAL_MOUSE_UP")
+	local downX, downY
+	f:SetScript("OnEvent", function(_, event, button)
+		if event == "GLOBAL_MOUSE_DOWN" then
+			if button == "LeftButton" then downX, downY = GetCursorPosition() else downX = nil end
+			return
+		elseif event == "GLOBAL_MOUSE_UP" then
+			local dx0, dy0 = downX, downY
+			downX = nil
+			if button ~= "LeftButton" or not dx0 or not MV.hoverKey or MV.hoverKey == "" then return end
+			local map = _G.WorldMapFrame
+			if not (map and map:IsShown()) or MV.tipOwner ~= MV.mapLayer then return end   -- nur ein Gebiet der Weltkarte unter der Maus
+			local x, y = GetCursorPosition()
+			if (x - dx0) ^ 2 + (y - dy0) ^ 2 > 36 then return end   -- die Karte wurde gezogen
+			local foci = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
+			for _, fr in ipairs(foci) do
+				local kind = fr and fr.GetObjectType and fr:GetObjectType()
+				if kind == "Button" or kind == "CheckButton" then return end
+			end
+			local id = tonumber(MV.hoverKey:match("^(%d+)"))
+			if not id or testMode then return end
+			-- die Quest als Ziel wählen (Pfeil und Hervorhebung im Spiel) und im Questlog zeigen
+			if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID and not IsShiftKeyDown() then pcall(C_SuperTrack.SetSuperTrackedQuestID, id) end
+			OpenQuest(id)
+			return
+		end
+		pcall(Hook)
+		pcall(MV.RegisterUW)
+	end)
+	local tick, hoverTick = 0, 0
+	f:SetScript("OnUpdate", function(_, elapsed)
+		hoverTick = hoverTick - elapsed
+		if hoverTick <= 0 then
+			hoverTick = 0.05
+			pcall(MV.HoverTick)
+		end
+		tick = tick - elapsed
+		if tick > 0 then return end
+		tick = 0.4
+		pcall(MV.ApplyBlobs)
+		if _G.WorldMapFrame and WorldMapFrame:IsShown() then
+			pcall(Hook)
+			local ok, err = pcall(MV.UpdateMapAreas)
+			if not ok and not reported then
+				reported = true
+				if geterrorhandler then geterrorhandler()("SexyQuestHelper Karte: " .. tostring(err)) end
+			end
+		end
+	end)
+end
+end)()
+
+-- Richtungspfeile in "Quests in der Nähe": zeigen von dir zum Punkt, auf den sich die Entfernung bezieht (nächster Zielort bzw.
+-- Abgabe-NPC), relativ zu deiner Blickrichtung. Läuft oft (OnUpdate des Fensters), darum nur Rechnen und Drehen.
+-- Blickrichtung (GetPlayerFacing): 0 = Norden, gegen den Uhrzeigersinn; Kartenkoordinaten: y wächst nach Süden.
+function MV.UpdateArrows()
+	pcall(function()
+		local facing = GetPlayerFacing and GetPlayerFacing()
+		local mapID = facing and ZoneMap()
+		local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
+		local px, py
+		if pos then px, py = pos:GetXY() end
+		local ok = px and py and not (px == 0 and py == 0)
+		local w, h = MV.MapSize(mapID)
+		local list = { unpack(ST.nearRows) }
+		if nearUI and nearUI.banner then list[#list + 1] = nearUI.banner end   -- das Abgabe-Banner hat einen eigenen Pfeil
+		for _, row in ipairs(list) do
+			local t = row.arrowTarget
+			if t and row:IsShown() then
+				if ok and t.map == mapID then
+					local dx, dy = (t.x / 100 - px) * w, (t.y / 100 - py) * h
+					row.arrow:SetRotation(math.atan2(-dx, -dy) - facing)
+					row.arrow:SetAlpha(1)
+					if row.arrowFx then row.arrowFx.Apply(math.atan2(-dx, -dy) - facing, 1) end
+				else
+					if row.arrowFx then row.arrowFx.Apply(nil, 0.3) end
+					row.arrow:SetAlpha(0.3)   -- keine Position oder Blickrichtung (z. B. in Instanzen): Pfeil blass
+				end
+			end
+		end
+	end)
+end
+
+-- Abgabe einer Quest laut QuestieDB (finishedBy = { NPCs, Objekte }): Name des ersten NPCs (sonst Objekts) und seine Orte auf der
+-- Karte mapID. Gemerkt je Quest und Karte.
+ST.turnIn = {}
+ST.TURNIN_YARDS = 150   -- "Quests in der Nähe": fertige Quests erscheinen, wenn ihr Abgabe-NPC so nah ist
+function MV.TurnIn(id, mapID, wanted)
+	local key = id .. ":" .. tostring(mapID)
+	local c = ST.turnIn[key]
+	if c then return c end
+	c = { points = {} }
+	if HasQuestieDB() then pcall(function()
+		local fin = QuestDB.Get(id, "finishedBy") or {}
+		for _, npcId in ipairs(fin[1] or {}) do
+			c.name = c.name or NpcDB.Get(npcId, "name")
+			if wanted then AddSpawns(c.points, NpcDB.Get(npcId, "spawns"), wanted) end
+		end
+		for _, objectId in ipairs(fin[2] or {}) do
+			c.name = c.name or ObjectDB.Get(objectId, "name")
+			if wanted then AddSpawns(c.points, ObjectDB.Get(objectId, "spawns"), wanted) end
+		end
+	end) end
+	ST.turnIn[key] = c
+	return c
+end
+
+-- Tooltipzeile "Abgabe: NPC (120 m)" (Entfernung nur, wenn er im aktuellen Gebiet steht); ohne QuestieDB nichts
+function MV.TurnInTip(id)
+	if not (id and HasQuestieDB()) then return end
+	local ok = pcall(function()
+		local mapID, mapName = ZoneMap()
+		local ti = MV.TurnIn(id, mapID, mapID and Wanted(mapID, GetRealZoneText(), mapName))
+		if not ti.name then return end
+		local dist
+		local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
+		if pos and #ti.points > 0 then
+			local px, py = pos:GetXY()
+			local w, h = 4000, 3000
+			if C_Map.GetMapWorldSize then
+				local ww, hh = C_Map.GetMapWorldSize(mapID)
+				if ww and hh and ww > 0 and hh > 0 then w, h = ww, hh end
+			end
+			if px and py and not (px == 0 and py == 0) then dist = MV.Closest(ti.points, px, py, w, h) end
+		end
+		GameTooltip:AddLine(T("Abgabe: ", "Turn in: ") .. ti.name .. (dist and (" (" .. math.floor(dist + 0.5) .. " m)") or ""), 0.48, 0.88, 0.56)
+	end)
+	return ok
+end
+
+-- "Alle fertig": Hat jeder in der Gruppe (du und die Mitspieler mit dieser Quest, deren Stand bekannt ist) ein Ziel bzw. die ganze
+-- Quest erledigt, leuchtet die Zeile auf (Ziele, "Quests in der Nähe") bzw. erscheint eine Chatzeile (ganze Quest); auf Wunsch mit
+-- Ton. Gemeldet wird nur der Wechsel von "nicht alle" zu "alle" (ST.allDone[key] war false), nie beim ersten Blick (nil).
+ST.allDone = {}
+function MV.AllDoneSignal(key, all, row, chat)
+	local was = ST.allDone[key]
+	ST.allDone[key] = all
+	if not (all and was == false) or cfg.allDone == false or testMode or not scanReady then return end
+	if row then MV.Glow(row) end
+	if chat then print("|cffe8c26aSexyQuestHelper|r " .. chat) end
+	if cfg.allDoneSound and GetTime() - (ST.allDoneSoundAt or 0) > 2 then
+		ST.allDoneSoundAt = GetTime()
+		pcall(SEM.PlaySound, SEM, cfg.allDoneSoundKey, cfg.nearSoundChannel or "Master")
+	end
+end
+
+-- Mitspieler mit Stand zu dieser Quest: { name, ready } (abgegeben zählt als fertig)
+function MV.QuestMates(id)
+	local list = {}
+	for _, name in ipairs(GroupNames()) do
+		local p = progressBy[name] and progressBy[name][id]
+		if p then
+			list[#list + 1] = { name = name, ready = p.ready }
+		elseif ST.completedBy[name] and ST.completedBy[name][id] then
+			list[#list + 1] = { name = name, ready = true }
+		end
+	end
+	return list
+end
+
+-- Ziele einer Quest in "Quests in der Nähe" (goal.mates = Chips der Mitspieler je Ziel, siehe NearMates)
+function MV.CheckGoalsAllDone(id, goals, row)
+	local mates = MV.QuestMates(id)
+	if #mates == 0 then return end
+	for _, m in ipairs(mates) do
+		if not m.ready and not MV.Details(m.name, id) then return end   -- Ziele des Mitspielers noch unbekannt: nichts entscheiden
+	end
+	for j, goal in ipairs(goals) do
+		local all = goal.done and true or false
+		for _, m in ipairs(mates) do
+			if not all then break end
+			local ok = m.ready
+			for _, chip in ipairs(goal.mates or {}) do
+				if chip.name == m.name and chip.state == "done" then ok = true end
+			end
+			all = ok and true or false
+		end
+		MV.AllDoneSignal(id .. ":" .. j, all, row)
+	end
+end
+
+-- Ganze Quests deines Gebiets: alle fertig (bereit zur Abgabe oder abgegeben)
+function MV.CheckQuestsAllDone()
+	for id in pairs(myIds) do
+		local mates = MV.QuestMates(id)
+		if #mates > 0 then
+			local all = (myProgress[id] and myProgress[id].ready) and true or false
+			for _, m in ipairs(mates) do
+				if not m.ready then all = false end
+			end
+			MV.AllDoneSignal("q" .. id, all, nil, T("Alle in der Gruppe sind fertig: ", "Everyone in the group is done: ") .. QuestLink(id))
+		end
 	end
 end
 
@@ -3050,14 +4391,7 @@ function SexyQuestHelperAPI.QuestDistance(questId)
 			local w, h = C_Map.GetMapWorldSize(mapID)
 			if w and h and w > 0 and h > 0 then width, height = w, h end
 		end
-		local points = QuestPoints(questId, Wanted(mapID, GetRealZoneText(), mapName), mapID)
-		local best
-		for _, c in ipairs(points or {}) do
-			local dx, dy = (px - c[1] / 100) * width, (py - c[2] / 100) * height
-			local d = math.sqrt(dx * dx + dy * dy)
-			if not best or d < best then best = d end
-		end
-		return best
+		return MV.Closest(QuestPoints(questId, Wanted(mapID, GetRealZoneText(), mapName), mapID), px, py, width, height)
 	end)
 	return ok and dist or nil
 end
@@ -3077,6 +4411,19 @@ function SexyQuestHelperAPI.MobIds(questId)
 		for _, e in ipairs(obj[5] or {}) do for _, n in ipairs(e[1] or {}) do add(n) end end
 	end)
 	return ids
+end
+-- Für QuestTargets.lua: { Gegenstands-ID, ... }, die eine Quest laut QuestieDB gibt (sourceItemId) oder für ihre Ziele braucht (requiredSourceItems)
+function SexyQuestHelperAPI.SourceItems(questId)
+	local list = {}
+	if not HasQuestieDB() then return list end
+	pcall(function()
+		local src = QuestDB.Get(questId, "sourceItemId")
+		if type(src) == "number" and src > 0 then list[#list + 1] = src end
+		for _, itemID in ipairs(QuestDB.Get(questId, "requiredSourceItems") or {}) do
+			if type(itemID) == "number" and itemID > 0 and itemID ~= src then list[#list + 1] = itemID end
+		end
+	end)
+	return list
 end
 -- Für QuestTargets.lua: lebt die Kreatur laut QuestieDB im aktuellen Gebiet? Beschworene Wesen und Ereignisziele
 -- (z. B. "Auge von Kilrogg zur Straße geführt") haben keine Spawns in der Welt.
@@ -3235,22 +4582,25 @@ local function ComputeNear()
 		if not IsQuestHidden(id) then
 			local p = myProgress[id] or ComputeProgress({ [id] = true })[id]
 			local points, known = QuestPoints(id, wanted, mapID)
-			local best
-
-			for _, c in ipairs(points) do
-				local dx, dy = (px - c[1] / 100) * width, (py - c[2] / 100) * height
-				local d = math.sqrt(dx * dx + dy * dy)
-				if not best or d < best then best = d end
-			end
+			local best, bx, by = MV.Closest(points, px, py, width, height)
 
 			-- Quest ohne richtigen Ort (QuestieDB kennt keinen): nach einem Fortschritt bleibt sie ein paar Minuten
 			-- in der Liste, egal wo man steht; danach verschwindet sie
 			local held = known == 0 and ST.progressAt[id] and (now - ST.progressAt[id]) < hold
 
-			if best and best <= radius and not (p and p.ready) then
-				list[#list + 1] = { id = id, dist = best, objs = p and p.objs, goals = p and p.goals }
+			-- Fertige Quest (nur noch abzugeben): erscheint, wenn ihr Abgabe-NPC in der Nähe steht (Einstellung turnIn)
+			local ti = p and p.ready and cfg.turnIn ~= false and MV.TurnIn(id, mapID, wanted)
+			local tdist, tx, ty
+			if ti and ti.name then tdist, tx, ty = MV.Closest(ti.points, px, py, width, height) end
+
+			-- target: Punkt für den Richtungspfeil (der, auf den sich die Entfernung bezieht)
+			if tdist and tdist <= ST.TURNIN_YARDS then
+				list[#list + 1] = { id = id, dist = tdist, turnIn = ti.name, objs = p.objs, goals = p.goals, target = { map = mapID, x = tx, y = ty } }
+			elseif best and best <= radius and not (p and p.ready) then
+				list[#list + 1] = { id = id, dist = best, objs = p and p.objs, goals = p and p.goals, target = { map = mapID, x = bx, y = by } }
 			elseif held then
-				list[#list + 1] = { id = id, dist = best, held = true, age = now - ST.progressAt[id], objs = p and p.objs, goals = p and p.goals }
+				list[#list + 1] = { id = id, dist = best, held = true, age = now - ST.progressAt[id], objs = p and p.objs, goals = p and p.goals,
+					target = best and { map = mapID, x = bx, y = by } or nil }
 			end
 		end
 	end
@@ -3304,7 +4654,8 @@ local function GetNearRow(i)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	row.bg = row:CreateTexture(nil, "BACKGROUND")
 	row.bg:SetAllPoints()
-	row.bg:SetColorTexture(0.145, 0.125, 0.10, 1)
+	row.bg:SetColorTexture(SexyEditModeUI.ROWBG[1], SexyEditModeUI.ROWBG[2], SexyEditModeUI.ROWBG[3], 1)
+	SexyEditModeUI.Style:Surface(row.bg, "row")   -- Theme-Form der Fläche (z. B. abgerundet)
 	row.hl = row:CreateTexture(nil, "HIGHLIGHT")
 	row.hl:SetAllPoints()
 	row.hl:SetColorTexture(1, 1, 1, 0.08)
@@ -3317,6 +4668,7 @@ local function GetNearRow(i)
 			GameTooltip:ClearLines()
 			GameTooltip:AddLine(QuestName(self.questId))
 		end
+		MV.TurnInTip(self.questId)
 		GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6)
 		GameTooltip:AddLine(T("Shift-Klick: Link in den Chat", "Shift-click: link into chat"), 0.6, 0.6, 0.6)
 		GameTooltip:AddLine(self.hiddenView and T("Rechtsklick: wieder einblenden", "Right-click: show again")
@@ -3334,6 +4686,12 @@ local function GetNearRow(i)
 	end)
 	row.pill = MakePill(row)
 	row.pill.tex:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -5)
+	row.tag = MakePill(row)   -- Gruppen-/Elite-Etikett (MV.QuestTag) vor den Chips
+	-- Richtungspfeil vor der Entfernung (MV.UpdateArrows dreht ihn)
+	row.arrow = row:CreateTexture(nil, "OVERLAY")
+	row.arrow:SetSize(16, 16)   -- eigene Pfeilspitze (media/arrow.tga), eingefärbt in MV.UpdateArrows-Aufrufer
+	row.arrow:SetTexture("Interface/AddOns/SexyQuestHelper/media/arrow.tga")
+	row.arrow:Hide()
 	row.fs = row:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
 	row.fs:SetPoint("TOPLEFT", row, "TOPLEFT", 10, -6)
 	row.fs:SetPoint("RIGHT", row.pill.tex, "LEFT", -6, 0)
@@ -3350,7 +4708,7 @@ local function GetNearRow(i)
 	row.divider:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
 	row.divider:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
 	row.divider:SetHeight(1)
-	row.divider:SetColorTexture(0.21, 0.19, 0.14, 1)
+	row.divider:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 	row.goals = {}
 	ST.nearRows[i] = row
 	return row
@@ -3429,8 +4787,17 @@ local function NearMates(id, goals)
 			if unit and C_QuestLog and C_QuestLog.IsUnitOnQuest then
 				local ok, on = pcall(C_QuestLog.IsUnitOnQuest, unit, id)
 				if ok and on then
-					quest[#quest + 1] = { name = name, text = "?", state = "none",
+					local chip = { name = name, text = "?", state = "none",
 						tip = T("Hat die Quest (ohne Addon, Stand unbekannt)", "Has the quest (no addon, progress unknown)") }
+					if goalCount > 0 then
+						-- wie die übrigen Mitspieler bei jedem Ziel unten, nur mit "?" statt einer Zahl
+						for j = 1, goalCount do
+							perGoal[j] = perGoal[j] or {}
+							perGoal[j][#perGoal[j] + 1] = chip
+						end
+					else
+						quest[#quest + 1] = chip
+					end
 				end
 			end
 		end
@@ -3454,7 +4821,7 @@ local function BuildNear()
 
 	for _, n in ipairs(ComputeNear()) do
 		local p = myProgress[n.id]
-		entries[#entries + 1] = { id = n.id, dist = n.dist, held = n.held, age = n.age, instance = n.instance,
+		entries[#entries + 1] = { id = n.id, dist = n.dist, held = n.held, age = n.age, instance = n.instance, turnIn = n.turnIn, target = n.target,
 			objs = n.objs or (p and p.objs), goals = n.goals or (p and p.goals) }
 		ids[#ids + 1] = n.id
 	end
@@ -3551,6 +4918,50 @@ function MV.NearNumber(e)
 	return "", false
 end
 
+-- Segmentierte Leiste unter dem Namen (Ansicht "Niedrig" von "Quests in der Nähe"): ein Segment je Spieler, du in Gold, die Mitspieler in
+-- ihrer Klassenfarbe, jedes nach dem Stand gefüllt; ein unbekannter Stand bleibt leer und blass.
+MV.SEG_H = 6
+function MV.Fraction(text, state)
+	local a, b = tostring(text or ""):match("^(%d+)/(%d+)$")
+	if a and tonumber(b) > 0 then return math.min(1, tonumber(a) / tonumber(b)), true end
+	if state == "done" then return 1, true end
+	if state == "none" then return 0, true end
+	return 0, false   -- "?" und alles andere: unbekannt
+end
+function MV.MiniSegments(row, left, own, mates)
+	row.segs = row.segs or {}
+	local n = 1 + (mates and #mates or 0)
+	local total = row:GetWidth() - left
+	local gap = 3
+	local segW = math.max(4, (total - gap * (n - 1)) / n)
+	local g = SexyEditModeUI.GOLD
+	for i = 1, n do
+		local sg = row.segs[i]
+		if not sg then
+			sg = { bg = row:CreateTexture(nil, "ARTWORK"), fill = row:CreateTexture(nil, "OVERLAY") }
+			row.segs[i] = sg
+		end
+		local frac, known, r, gg, b = own, true, g[1], g[2], g[3]
+		if i > 1 then
+			local m = mates[i - 1]
+			frac, known = MV.Fraction(m.text, m.state)
+			r, gg, b = ClassColor(m.name)
+		end
+		sg.bg:ClearAllPoints()
+		sg.bg:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", left + (i - 1) * (segW + gap), 3)
+		sg.bg:SetSize(segW, MV.SEG_H)
+		sg.bg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], known and 1 or 0.45)
+		sg.fill:ClearAllPoints()
+		sg.fill:SetPoint("BOTTOMLEFT", sg.bg, "BOTTOMLEFT")
+		sg.fill:SetHeight(MV.SEG_H)
+		sg.fill:SetWidth(math.max(0.001, segW * frac))
+		sg.fill:SetColorTexture(r, gg, b, 1)
+		sg.fill:SetShown(frac > 0)
+		sg.bg:Show()
+	end
+	for i = n + 1, #row.segs do row.segs[i].bg:Hide(); row.segs[i].fill:Hide() end
+end
+
 -- custom: fertige Zeilenliste statt der Zeilen aus den Quests (z. B. für "Mitspielern helfen": Mitspieler und ihre Quests)
 function MV.ShowMiniList(f, entries, fresh, custom)
 	local mini = f.mini
@@ -3593,7 +5004,7 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			for j, g in ipairs(goals) do
 				if not (cfg.nearHideDone and g.done) then
 					local mates = shown == 0 and WithQuestMates(perGoal[j]) or perGoal[j]
-					list[#list + 1] = { id = e.id, goal = true, name = g.name, count = g.count or "", done = g.done, itemIcon = g.itemIcon, mates = mates }
+					list[#list + 1] = { id = e.id, goal = true, name = g.name, count = g.count or "", done = g.done, itemIcon = g.itemIcon, itemId = g.itemId, npcId = g.npcId, mates = mates }
 					shown = shown + 1
 				end
 			end
@@ -3619,6 +5030,7 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			row.iconEdge:SetVertexColor(1, 1, 1, 0.5)
 			row.iconEdge:SetPoint("TOPLEFT", row.icon, "TOPLEFT", -1, 1)
 			row.iconEdge:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 1, -1)
+			row.hover = IconTip(row, row.icon)
 			row.chips = {}   -- Stand der Gruppenmitglieder (siehe LayoutChips), rechts vor der Zahl
 			row.strike = row:CreateTexture(nil, "OVERLAY")   -- Durchstreichen erledigter Ziele
 			row.strike:SetHeight(1)
@@ -3648,24 +5060,48 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 		end
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", mini, "TOPLEFT", 0, -y)
-		row:SetSize(MV.MINI_W - 16, 16)
+		-- Zeilen der Quests (nicht die Listen von "Mitspielern helfen"): zwei Zeilen, oben Name und Zahl, darunter die segmentierte Leiste
+		local seg = (not custom) and not (e.none or e.member or e.help)
+		local rowH = seg and (16 + MV.SEG_H + 8) or 16
+		row:SetSize(MV.MINI_W - 16, rowH)
 		row.questId = e.id
+		local av, ax, ay = seg and "TOPLEFT" or "LEFT", seg and -8 or 0, 0   -- Bezug der Elemente der ersten Zeile
 		local strikeName = false
 		-- Gegenstandsziel: Symbol vor dem Namen (erledigt: ausgegraut), der Name rückt ein
 		if e.itemIcon then
 			row.icon:SetTexture(e.itemIcon)
+			row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			row.icon:SetVertexColor(1, 1, 1)
 			row.icon:SetDesaturated(e.done and true or false)
 			row.icon:Show()
 			row.iconEdge:Show()
+		elseif seg then
+			-- Ziel ohne Symbol (Quest ohne Gegenstand und Monster): das Quest-Zeichen wie in der großen Ansicht, erledigt in Grün
+			local pr = e.id and myProgress[e.id]
+			local done = e.done or (pr and pr.ready)
+			row.icon:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
+			row.icon:SetTexCoord(0, 1, 0, 1)
+			row.icon:SetDesaturated(false)
+			if done then row.icon:SetVertexColor(0.45, 0.9, 0.55) else row.icon:SetVertexColor(1, 1, 1) end
+			row.icon:Show()
+			row.iconEdge:Hide()
 		else
 			row.icon:Hide()
 			row.iconEdge:Hide()
 		end
+		row.hover.goal = e
+		row.hover:SetShown(e.itemIcon ~= nil and (e.itemId ~= nil or e.npcId ~= nil))
 		local ix = e.indent and 12 or 0   -- Ziele unter einer Quest rücken ein
+		-- zweizeilige Zeile: das Symbol steht nur vor dem Text (Höhe einer Textzeile); die Leiste darunter beginnt am linken Rand
+		local isz = seg and 14 or 13
+		local iconW = (e.itemIcon or seg) and (seg and (isz + 5) or 17) or 0
+		row.icon:SetSize(isz, isz)
 		row.icon:ClearAllPoints()
-		row.icon:SetPoint("LEFT", ix, 0)
+		row.icon:SetPoint("LEFT", row, av, ix + (seg and 1 or 0), ax)   -- zweizeilig: der helle Rahmen des Symbols (1 px außen) schließt mit dem linken Rand der Leiste ab
+		row.numBg:ClearAllPoints()
+		row.numBg:SetPoint("RIGHT", row, seg and "TOPRIGHT" or "RIGHT", 0, ax)
 		row.name:ClearAllPoints()
-		row.name:SetPoint("LEFT", ix + (e.itemIcon and 17 or 0), 0)
+		row.name:SetPoint("LEFT", row, av, ix + iconW, ax)
 		row.name:SetPoint("RIGHT", row.num, "LEFT", -6, 0)
 		local tone   -- Ton des Zahl-Etiketts (nil: kein Etikett)
 		if e.none then
@@ -3679,21 +5115,25 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			tone = "grey"
 		elseif e.help then
 			-- Quest des Mitspielers, leicht eingerückt, hinten sein Stand
-			row.name:SetText("  " .. (e.title or QuestName(e.id)))
-			row.name:SetTextColor(0.95, 0.92, 0.86)
+			local titleText, tr, tg, tb = MV.QuestTitle(e.id, e.title or QuestName(e.id))
+			row.name:SetText("  " .. titleText)
+			row.name:SetTextColor(tr, tg, tb)
 			-- kein Prozentwert: der Stand steht in den Zielzeilen darunter; nur "bereit", wenn alles erledigt ist
 			row.num:SetText(e.ready and T("bereit", "ready") or "")
 			tone = "ok"
 		else
 			local num, done
+			ST.nameCol = nil
 			if e.goal then
 				num, done = e.count, e.done
 				row.name:SetText(e.name or "")
 			else
 				num, done = MV.NearNumber(e)
-				row.name:SetText(e.title or QuestName(e.id))
+				local titleText, tr, tg, tb = MV.QuestTitle(e.id, e.title or QuestName(e.id))
+				row.name:SetText(titleText)
+				ST.nameCol = { tr, tg, tb }
 			end
-			row.name:SetTextColor(0.95, 0.92, 0.86)
+			row.name:SetTextColor(unpack(ST.nameCol or { 0.95, 0.92, 0.86 }))
 			row.num:SetText(num)
 			tone = done and "ok" or "warn"
 			-- erledigtes Ziel in "Quests in der Nähe": grau und durchgestrichen
@@ -3707,16 +5147,33 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 		local hasNum = (row.num:GetText() or "") ~= "" and tone ~= nil
 		if hasNum then
 			local tc = TONES[tone]
-			row.numBg:SetColorTexture(tc.bg[1], tc.bg[2], tc.bg[3], 1)
+			SexyEditModeUI.Style:Pill(row.numBg, tc)
 			row.num:SetTextColor(tc.fg[1], tc.fg[2], tc.fg[3])
 			row.numBg:SetWidth(math.ceil(row.num:GetStringWidth()) + 12)
 		end
-		row.numBg:SetShown(hasNum)
+		row.numBg:SetShown(hasNum and not seg)   -- zweizeilige Zeile: die Zahl steht ohne Etikett, nur in der Tonfarbe
+		row.num:ClearAllPoints()
+		if seg then row.num:SetPoint("RIGHT", row, "TOPRIGHT", -2, ax) else row.num:SetPoint("CENTER", row.numBg, "CENTER", 0, 0) end
 		row.num:SetShown(hasNum)
 		-- Mitspieler als kleine Etiketten direkt vor der Zahl; der Name endet davor
 		local numW = hasNum and (row.numBg:GetWidth() + 6) or 0
-		local cw = LayoutChips(row, row.chips, (not custom) and e.mates or nil, numW, 1)
-		row.name:SetPoint("RIGHT", row, "RIGHT", -(numW + ((cw > 0) and (cw + 6) or 0)), 0)
+		local cw = LayoutChips(row, row.chips, ((not custom) and not seg) and e.mates or nil, numW, 1)   -- als Segmente statt Etiketten, wenn seg
+		row.name:SetPoint("RIGHT", row, seg and "TOPRIGHT" or "RIGHT", -(numW + ((cw > 0) and (cw + 6) or 0)), ax)
+		if seg then
+			-- eigener Stand: Zahl "a/b" bzw. Prozent der Quest; erledigt = voll
+			local own = 0
+			local a, b = tostring(row.num:GetText() or ""):match("^(%d+)/(%d+)$")
+			if a and tonumber(b) > 0 then own = math.min(1, tonumber(a) / tonumber(b))
+			else
+				local pct = tostring(row.num:GetText() or ""):match("^(%d+)%%$")
+				if pct then own = math.min(1, tonumber(pct) / 100) end
+			end
+			if e.done then own = 1 end
+			-- Mitspieler-Segmente nur in normalen Gruppen: im Raid wären es zu viele schmale Segmente, dort bleibt nur dein eigenes
+			MV.MiniSegments(row, ix, own, (cfg.nearMates and not (IsInRaid and IsInRaid())) and e.mates or nil)
+		elseif row.segs then
+			for i = 1, #row.segs do row.segs[i].bg:Hide(); row.segs[i].fill:Hide() end
+		end
 		if strikeName then
 			row.strike:ClearAllPoints()
 			row.strike:SetPoint("LEFT", row.name, "LEFT", 0, -1)
@@ -3727,7 +5184,7 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			row.strike:Hide()
 		end
 		row:Show()
-		y = y + 16
+		y = y + rowH
 	end
 	for i = #list + 1, #mini.rows do mini.rows[i]:Hide() end
 	mini:SetSize(MV.MINI_W - 16, math.max(1, y))
@@ -3743,6 +5200,99 @@ function NearSound.Play()
 	SEM:PlaySound(cfg.nearSoundKey or "kit:IG_QUEST_LIST_OPEN", cfg.nearSoundChannel or "Master")
 end
 
+-- Abgabe-Banner (Einstellung turnBanner): die nächste fertige Quest mit ihrem Abgabe-NPC steht als grünes Banner über der Liste:
+-- Pfeil zum NPC, Name groß, darunter Level und Quest, rechts die Entfernung als Zahl. Ein Klick öffnet die Quest.
+MV.BANNER_H = 62
+function MV.GetBanner()
+	local b = nearUI.banner
+	if b then return b end
+	b = CreateFrame("Button", nil, nearUI.content)
+	b:RegisterForClicks("LeftButtonUp")
+	b.fill = b:CreateTexture(nil, "BACKGROUND")
+	b.fill:SetAllPoints()
+	b.fill:SetColorTexture(1, 1, 1, 1)
+	local g1, g2 = CreateColor(0.14, 0.31, 0.19, 1), CreateColor(0.09, 0.19, 0.12, 1)
+	if not pcall(b.fill.SetGradient, b.fill, "HORIZONTAL", g1, g2) and b.fill.SetGradientAlpha then
+		b.fill:SetGradientAlpha("HORIZONTAL", 0.14, 0.31, 0.19, 1, 0.09, 0.19, 0.12, 1)
+	end
+	b.edges = {}
+	for i, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
+		{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
+		local t = b:CreateTexture(nil, "BORDER")
+		t:SetColorTexture(0.18, 0.42, 0.24, 1)
+		t:SetPoint(e[1])
+		t:SetPoint(e[2])
+		if e[3] then t:SetHeight(1) else t:SetWidth(1) end
+		b.edges[i] = t
+	end
+	b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+	b.hl:SetAllPoints()
+	b.hl:SetColorTexture(1, 1, 1, 0.07)
+	b.arrow = b:CreateTexture(nil, "OVERLAY")
+	b.arrow:SetSize(36, 36)
+	b.arrow:SetPoint("LEFT", b, "LEFT", 6, 0)
+	b.arrow:SetTexture("Interface/AddOns/SexyQuestHelper/media/arrow.tga")
+	b.arrow:SetVertexColor(0.55, 1, 0.65)
+	b.arrowFx = SexyQuestHelperAPI.AddArrowFx(b, b.arrow)   -- 3D-Look: Schatten, Rand, Tiefe, Glanz
+	b.head = b:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+	b.head:SetPoint("TOPLEFT", b, "TOPLEFT", 66, -9)
+	b.head:SetTextColor(0.48, 0.88, 0.56)
+	b.npc = b:CreateFontString(nil, "OVERLAY", "SexyQuestHelperBanner")
+	b.npc:SetPoint("TOPLEFT", b.head, "BOTTOMLEFT", 0, -1)
+	b.npc:SetJustifyH("LEFT")
+	b.npc:SetWordWrap(false)
+	b.npc:SetTextColor(0.95, 0.92, 0.86)
+	b.sub = b:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+	b.sub:SetPoint("TOPLEFT", b.npc, "BOTTOMLEFT", 0, -2)
+	b.sub:SetJustifyH("LEFT")
+	b.sub:SetWordWrap(false)
+	b.sub:SetTextColor(0.75, 0.91, 0.78)
+	b.dist = b:CreateFontString(nil, "OVERLAY", "SexyQuestHelperBanner")
+	b.dist:SetPoint("TOPRIGHT", b, "TOPRIGHT", -12, -14)
+	b.dist:SetTextColor(1, 1, 1)
+	b.unit = b:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+	b.unit:SetPoint("TOPRIGHT", b.dist, "BOTTOMRIGHT", 0, -1)
+	b.unit:SetTextColor(1, 1, 1)
+	b.npc:SetPoint("RIGHT", b.dist, "LEFT", -10, 0)
+	b.sub:SetPoint("RIGHT", b.dist, "LEFT", -10, 0)
+	b:SetScript("OnClick", function(self) if self.questId then OpenQuest(self.questId) end end)
+	b:SetScript("OnEnter", function(self)
+		if not self.questId then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, ("quest:%d:%d"):format(self.questId, UnitLevel("player")))
+		if not ok then
+			GameTooltip:ClearLines()
+			GameTooltip:AddLine(QuestName(self.questId))
+		end
+		MV.TurnInTip(self.questId)
+		GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	nearUI.banner = b
+	return b
+end
+
+function MV.ShowBanner(e, y)
+	local b = MV.GetBanner()
+	b:ClearAllPoints()
+	b:SetPoint("TOPLEFT", nearUI.content, "TOPLEFT", 12, -y)
+	b:SetSize(WIDTH - 24, MV.BANNER_H)
+	b.questId = e.id
+	b.head:SetText(T("JETZT ABGEBEN", "TURN IN NOW"))
+	b.npc:SetText(e.turnIn)
+	local title, _, _, _ = MV.QuestTitle(e.id, e.title or QuestName(e.id))
+	b.sub:SetText(title)
+	b.dist:SetText(math.floor(e.dist + 0.5))
+	b.unit:SetText(T("Meter", "yards"))
+	b.arrowTarget = e.target
+	b.arrow:SetShown(cfg.showArrow ~= false and e.target ~= nil)
+	b.arrowFx.SetShown(b.arrow:IsShown())
+	-- Banner-Pfeil: mit Daylight UI in dessen Akzent (auch als Verlauf), sonst hellgrün
+	if not (SEM.Style:Accent(b.arrow)) then b.arrow:SetVertexColor(0.55, 1, 0.65) end
+	b:Show()
+end
+
 function RefreshNear()
 	if not nearUI then return end
 
@@ -3751,6 +5301,24 @@ function RefreshNear()
 	if MV.nearTab == "hidden" and HiddenCount() == 0 then MV.nearTab = "active" end   -- nichts mehr ausgeblendet: zurück zu "Aktiv"
 	local entries, sig = BuildNear()
 	nearUI.sig = sig
+	-- Pfeil in der Welt über dem Abgabe-NPC der nächsten fertigen Quest (WorldArrow.lua); ohne eingeschaltetes Fenster keiner
+	if SexyQuestHelperAPI.SetWorldArrow then
+		local pick, enabled = nil, cfg.worldArrow ~= false
+		if (cfg.nearEnabled or ST.nearForce) and not testMode then
+			for _, e in ipairs(entries) do
+				if e.turnIn and e.target and (not pick or e.dist < pick.dist) then pick = e end
+			end
+			-- kein Abgabe-NPC: Strahl über dem nächsten Questgebiet (Einstellung worldArea), auch wenn es weit weg liegt
+			if not pick and cfg.worldArea then
+				pick = MV.PickArea()
+				if pick then enabled = true end
+			end
+		end
+		-- Strahl: mit Daylight UI in dessen Akzentfarbe (die eigene Farbwahl gilt dann nicht), sonst die gewählte Farbe
+		local accent = SEM.Style:AccentColor()
+		SexyQuestHelperAPI.SetWorldLift(cfg.worldLift)
+		SexyQuestHelperAPI.SetWorldArrow(pick, enabled, accent and { r = accent[1], g = accent[2], b = accent[3] } or cfg.worldColor)
+	end
 	local wanted = cfg.nearEnabled and scanReady
 	if MV.InstMode("minNear") == "hide" and not (ST.nearForce or testMode) then   -- in der Instanz ausgeblendet (auch ohne Ton und Leuchten)
 		nearUI:Hide()
@@ -3792,23 +5360,36 @@ function RefreshNear()
 	for key, btn in pairs(tabs) do
 		btn:SetShown(showTabs)
 		local on = key == MV.nearTab
-		btn.bg:SetColorTexture(on and 0.42 or 0.15, on and 0.34 or 0.12, on and 0.15 or 0.07, 1)
-		btn.text:SetTextColor(on and 1 or 0.91, on and 0.9 or 0.76, on and 0.7 or 0.42)
+		if btn.Pick then
+			btn.Pick(on)   -- Daylight-Reiter
+		else
+			local pal = SexyEditModeUI
+			local bgc, tc = on and pal.EDGE or pal.BAND, on and { 1, 0.9, 0.7 } or pal.GOLD
+			btn.bg:SetColorTexture(bgc[1], bgc[2], bgc[3], 1)
+			btn.text:SetTextColor(tc[1], tc[2], tc[3])
+			if btn.semDressed then btn.semDressed.active = on; btn.semDressed.Light(false) end   -- Daylight-Knopf: aktiver Reiter bleibt umrandet
+		end
 		btn:ClearAllPoints()
 	end
 	-- Ohne ausgeblendete Quests ist "Ausgeblendet" ausgegraut und nicht anklickbar
 	local noHidden = HiddenCount() == 0
 	tabs.hidden:SetEnabled(not noHidden)
-	tabs.hidden.hl:SetShown(not noHidden)
-	if noHidden then
-		tabs.hidden.bg:SetColorTexture(0.1, 0.085, 0.06, 1)
-		tabs.hidden.text:SetTextColor(0.45, 0.42, 0.36)
+	if tabs.hidden.SetOff then
+		tabs.hidden.SetOff(noHidden)
+	else
+		tabs.hidden.hl:SetShown(not noHidden)
+		if noHidden then
+			tabs.hidden.bg:SetColorTexture(0.1, 0.085, 0.06, 1)
+			tabs.hidden.text:SetTextColor(0.45, 0.42, 0.36)
+		end
 	end
 	tabs.active:SetPoint("TOPLEFT", nearUI, "TOPLEFT", 10, -(MV.Head(nearUI) + 7))
-	tabs.hidden:SetPoint("LEFT", tabs.active, "RIGHT", 4, 0)
+	tabs.hidden:SetPoint("LEFT", tabs.active, "RIGHT", tabs.active.Pick and 2 or 4, 0)
 	tabs.hidden.text:SetText(T("Ausgeblendet", "Hidden") .. (HiddenCount() > 0 and (" (" .. HiddenCount() .. ")") or ""))
 	-- Breite folgt dem Text (mit der Anzahl wird der Reiter breiter)
-	for _, btn in pairs(tabs) do btn:SetWidth(math.max(60, math.ceil(btn.text:GetStringWidth()) + 24)) end
+	for _, btn in pairs(tabs) do
+		if btn.FitWidth then btn.FitWidth(24, 60) else btn:SetWidth(math.max(60, math.ceil(btn.text:GetStringWidth()) + 24)) end
+	end
 	local tabH = showTabs and MV.NEAR_TAB_H or 0
 
 	-- Kleine Ansicht: sehr schmal, je Quest eine Zeile mit dem Namen und hinten einer Zahl, sonst nichts
@@ -3832,7 +5413,27 @@ function RefreshNear()
 
 	-- Reiter "Ausgeblendet": dieselben Zeilen wie bei "Aktiv", nur mit den ausgeblendeten Quests (Rechtsklick blendet sie wieder ein)
 	local view = MV.nearTab == "hidden" and BuildHidden() or entries
-	if #view == 0 then
+	-- Abgabe-Banner: die nächste fertige Quest mit Abgabe-NPC aus der Liste nehmen und oben als Banner zeigen
+	local banner
+	if MV.nearTab ~= "hidden" and cfg.turnBanner ~= false and not testMode then
+		local best
+		for i, e in ipairs(view) do
+			if e.turnIn and (not best or e.dist < view[best].dist) then best = i end
+		end
+		if best then
+			banner = view[best]
+			view = { unpack(view) }
+			table.remove(view, best)
+		end
+	end
+	if banner then
+		MV.ShowBanner(banner, y)
+		y = y + MV.BANNER_H + 4
+	elseif nearUI.banner then
+		nearUI.banner:Hide()
+		nearUI.banner.arrowTarget = nil
+	end
+	if #view == 0 and not banner then
 		local row = GetNearRow(1)
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", nearUI.content, "TOPLEFT", 12, -y)
@@ -3841,6 +5442,9 @@ function RefreshNear()
 		row.questId = nil
 		row:EnableMouse(false)
 		HidePill(row.pill)
+		HidePill(row.tag)
+		row.arrow:Hide()
+		row.arrowTarget = nil
 		row.accent:Hide()
 		row.divider:Hide()
 		for _, g in ipairs(row.goals) do g:Hide() end
@@ -3859,25 +5463,33 @@ function RefreshNear()
 			local row = GetNearRow(i)
 			row.hiddenView = e.hidden
 			local goals = GoalList(e.id, e.objs, e.goals)
+			-- Fertige Quest mit Abgabe-NPC in der Nähe: statt der Ziele eine Zeile "Abgeben bei ..." mit dem Fragezeichen
+			if e.turnIn and cfg.turnBanner ~= false then
+				goals = {}   -- mit Banner: weitere fertige Quests sind eine schlanke Zeile "Fertig" ohne Ziele (NPC im Tooltip)
+			elseif e.turnIn then
+				goals = { { name = T("Abgeben bei ", "Turn in at ") .. e.turnIn, itemIcon = "Interface/GossipFrame/ActiveQuestIcon" } }
+			end
 			local allDone = (#goals > 0) or (e.id and myProgress[e.id] and myProgress[e.id].ready)
 
 			for _, goal in ipairs(goals) do
 				if not goal.done then allDone = false end
 			end
+			if e.turnIn then allDone = true end
 
 			row:ClearAllPoints()
 			row:SetPoint("TOPLEFT", nearUI.content, "TOPLEFT", 12, -y)
 			row:SetWidth(WIDTH - 24)
-			row.bg:SetColorTexture(0.145, 0.125, 0.10, cfg.opacity)
+			row.bg:SetColorTexture(SexyEditModeUI.ROWBG[1], SexyEditModeUI.ROWBG[2], SexyEditModeUI.ROWBG[3], cfg.opacity)
 			row.bg:Show()
 			row.divider:SetShown(i > 1 and cfg.showDividers ~= false)
 			row.accent:SetShown(cfg.showAccent ~= false)
 			row.accent:SetWidth(cfg.accentW or 3)
-			if allDone then row.accent:SetColorTexture(0.30, 0.76, 0.42, 1) else row.accent:SetColorTexture(0.94, 0.75, 0.29, 1) end
+			if allDone then row.accent:SetColorTexture(0.30, 0.76, 0.42, 1) else row.accent:SetColorTexture(SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3], 1) end
 			row.questId = e.id
 			row:EnableMouse(e.id ~= nil)
-			row.fs:SetText(e.title or QuestName(e.id))
-			row.fs:SetTextColor(0.95, 0.92, 0.86)
+			local titleText, tr, tg, tb = MV.QuestTitle(e.id, e.title or QuestName(e.id))
+			row.fs:SetText(titleText)
+			row.fs:SetTextColor(tr, tg, tb)
 			if e.hidden then
 				SetPill(row.pill, "grey", myLogIds[e.id] and T("ausgeblendet", "hidden") or T("nicht im Log", "not in log"), nil, 16)
 			elseif e.instance then
@@ -3888,7 +5500,7 @@ function RefreshNear()
 				local minutes = math.floor((e.age or 0) / 60)
 				SetPill(row.pill, "grey", minutes < 1 and T("gerade eben", "just now") or T(minutes .. " min", minutes .. " min ago"), nil, 16)
 			else
-				SetPill(row.pill, "they", math.floor(e.dist + 0.5) .. " m", nil, 16)
+				SetPill(row.pill, e.turnIn and "ok" or "they", math.floor(e.dist + 0.5) .. " m", nil, 16)
 			end
 			local showDist = cfg.showDist ~= false
 			if not showDist then HidePill(row.pill) end
@@ -3900,7 +5512,9 @@ function RefreshNear()
 			else
 				perGoal, questMates = NearMates(e.id, goals)
 			end
+			if e.turnIn then perGoal = {} end
 			for j, goal in ipairs(goals) do goal.mates = perGoal[j] end
+			if e.id and not e.turnIn and not e.hidden and not testMode then MV.CheckGoalsAllDone(e.id, goals, row) end
 			-- Option "Erledigte Ziele ausblenden": nur die offenen zeigen (sonst grau und durchgestrichen)
 			if cfg.nearHideDone then
 				local open = {}
@@ -3909,16 +5523,42 @@ function RefreshNear()
 				end
 				goals = open
 			end
-			-- Badges zur ganzen Quest rechts im Titel, direkt vor der Entfernung; der Titel endet davor
-			local qw = LayoutChips(row, row.chips, questMates, 8 + (showDist and (row.pill.tex:GetWidth() + 4) or 0), 6)
-			if showDist then
-				row.fs:SetPoint("RIGHT", row.pill.tex, "LEFT", -(6 + ((qw > 0) and (qw + 4) or 0)), 0)
-			else
-				row.fs:SetPoint("RIGHT", row, "RIGHT", -(8 + ((qw > 0) and (qw + 4) or 0)), 0)
+			-- Badges zur ganzen Quest rechts im Titel, direkt vor der Entfernung, davor das Gruppen-/Elite-Etikett; der Titel endet davor
+			local right = 8 + (showDist and (row.pill.tex:GetWidth() + 4) or 0)
+			-- Richtungspfeil zum Punkt der Entfernung (nächster Zielort bzw. Abgabe-NPC), direkt vor der Entfernung
+			local arrow = cfg.showArrow ~= false and e.target and not e.hidden
+			row.arrowTarget = arrow and e.target or nil
+			row.arrow:SetShown(arrow and true or false)
+			-- grün: Abgabe, sonst die Akzentfarbe (mit Daylight UI dessen Akzent, auch als Verlauf oder Klassenfarbe)
+			if e.turnIn then
+				local ok = SexyEditModeUI.TONES.ok.fg
+				row.arrow:SetVertexColor(ok[1], ok[2], ok[3])
+			elseif not (SEM.Style:Accent(row.arrow)) then
+				local ac = SexyEditModeUI.ACCENT
+				row.arrow:SetVertexColor(ac[1], ac[2], ac[3])
 			end
+			if arrow then
+				row.arrow:ClearAllPoints()
+				-- mittig auf Höhe der Entfernung (Etikett 16 px hoch, 5 px unter der Oberkante)
+				row.arrow:SetPoint("CENTER", row, "TOPRIGHT", -(right + 8), -13)
+				right = right + 16 + 4
+			end
+			local qw = LayoutChips(row, row.chips, questMates, right, 6)
+			if qw > 0 then right = right + qw + 4 end
+			local tag = e.id and not e.turnIn and cfg.showTags ~= false and MV.QuestTag(e.id)
+			local tagTone = "lack"
+			if tag then
+				SetPill(row.tag, tagTone, tag, nil, 16)
+				row.tag.tex:ClearAllPoints()
+				row.tag.tex:SetPoint("TOPRIGHT", row, "TOPRIGHT", -right, -5)
+				right = right + row.tag.tex:GetWidth() + 4
+			else
+				HidePill(row.tag)
+			end
+			row.fs:SetPoint("RIGHT", row, "RIGHT", -(right + 2), 0)
 			local mh = 0
 
-			local gh = RenderGoals(row, goals, NEAR_ROW_H - 2 + mh, true)
+			local gh = RenderGoals(row, goals, NEAR_ROW_H - 2 + mh, true, true)
 			local h = NEAR_ROW_H + mh + ((gh > 0) and (4 + gh) or 0) + 4
 			row:SetHeight(h)
 			row:Show()
@@ -3927,6 +5567,7 @@ function RefreshNear()
 		end
 
 		for i = #view + 1, #ST.nearRows do ST.nearRows[i]:Hide() end
+		MV.UpdateArrows()
 	end
 
 	-- Scrollbereich: so hoch wie die Liste, höchstens nearMaxHeight; darüber scrollt das Mausrad
@@ -3952,19 +5593,19 @@ end
 local function CreateNearUI()
 	local f = CreateFrame("Frame", "SexyQuestHelperNearFrame", UIParent, "BackdropTemplate")
 	f:SetSize(WIDTH, 60)
-	f:SetFrameStrata("MEDIUM")
+	f:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM, z. B. Daylight UI)
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
 	f:EnableMouse(true)
 	f:RegisterForDrag("LeftButton")
 	f:SetBackdrop({
-		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		bgFile = "Interface\\Buttons\\WHITE8x8",
 		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 		edgeSize = 12,
 		insets = { left = 3, right = 3, top = 3, bottom = 3 },
 	})
-	f:SetBackdropColor(0.08, 0.065, 0.05, 0.96)
-	f:SetBackdropBorderColor(0.42, 0.34, 0.15, 1)
+	f:SetBackdropColor(0.08, 0.065, 0.05, 1)
+	f:SetBackdropBorderColor(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 
 	-- Standardposition: links neben dem Hauptfenster (Oberkanten gleich)
 	local db = SexyQuestHelperDB.nearMode
@@ -3980,6 +5621,15 @@ local function CreateNearUI()
 		db.anchoredHeight = 60
 	end
 
+	-- Richtungspfeile folgen der Blickrichtung (20-mal pro Sekunde, nur solange das Fenster sichtbar ist)
+	f.arrowWait = 0
+	f:HookScript("OnUpdate", function(self, elapsed)
+		self.arrowWait = self.arrowWait - elapsed
+		if self.arrowWait > 0 then return end
+		self.arrowWait = 0.05
+		MV.UpdateArrows()
+	end)
+
 	f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.x, db.y)
 	f:SetScript("OnDragStart", f.StartMoving)
 	f:SetScript("OnDragStop", function(self)
@@ -3992,8 +5642,9 @@ local function CreateNearUI()
 	f.band:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
 	f.band:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -3)
 	f.band:SetHeight(BAND_H - 3)
-	f.band:SetColorTexture(0.15, 0.12, 0.07, 1)
+	f.band:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 	f.title = f:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
+	if SexyEditModeUI and SexyEditModeUI.Style and SexyEditModeUI.Style.SpaceTitle then SexyEditModeUI.Style:SpaceTitle(f.title) end
 	f.title:SetPoint("TOPLEFT", 12, -9)
 	f.title:SetText(T("Quests in der Nähe", "Quests nearby"))
 	-- Scrollbereich für die Quest-Zeilen (Mausrad), mit schmalem Balken rechts, wenn die Liste länger ist
@@ -4008,10 +5659,10 @@ local function CreateNearUI()
 	f.track:SetPoint("TOPRIGHT", f.scroll, "TOPRIGHT", -5, -8)
 	f.track:SetPoint("BOTTOMRIGHT", f.scroll, "BOTTOMRIGHT", -5, 2)
 	f.track:SetWidth(3)
-	f.track:SetColorTexture(0.21, 0.19, 0.14, 1)
+	f.track:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 	f.thumb = f.scroll:CreateTexture(nil, "OVERLAY")
 	f.thumb:SetWidth(3)
-	f.thumb:SetColorTexture(0.91, 0.76, 0.42, 0.9)
+	f.thumb:SetColorTexture(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3], 0.9)
 
 	function f:UpdateScroll()
 		local viewH, contentH = self.scroll:GetHeight(), self.content:GetHeight()
@@ -4038,6 +5689,8 @@ local function CreateNearUI()
 	end)
 
 	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	-- ohne Schließen-Kreuz (bleibt versteckt, auch wenn der Code es zeigen will)
+	close:Hide(); close.Show = function() end; close.SetShown = function() end
 	close:SetPoint("TOPRIGHT", 2, 2)
 	f.closeBtn = close
 	close:SetScript("OnClick", function()
@@ -4054,37 +5707,110 @@ local function CreateNearUI()
 		b:SetSize(width, 22)
 		b.bg = b:CreateTexture(nil, "BACKGROUND")
 		b.bg:SetAllPoints()
-		b.bg:SetColorTexture(0.15, 0.12, 0.07, 1)
+		b.bg:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 		b.hl = b:CreateTexture(nil, "HIGHLIGHT")
 		b.hl:SetAllPoints()
 		b.hl:SetColorTexture(1, 1, 1, 0.12)
 		b.text = b:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 		b.text:SetAllPoints()
 		b.text:SetText(label)
-		b.text:SetTextColor(0.91, 0.76, 0.42)
+		b.text:SetTextColor(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3])
 		b:RegisterForClicks("LeftButtonUp")
 		for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
 			{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
 			local t = b:CreateTexture(nil, "BORDER")
-			t:SetColorTexture(0.42, 0.34, 0.15, 1)
+			t:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 			t:SetPoint(e[1])
 			t:SetPoint(e[2])
 			if e[3] then t:SetHeight(1) else t:SetWidth(1) end
 		end
 		return b
 	end
-	f.tabs = {
-		active = MakeTab(T("Aktiv", "Active"), 80),
-		hidden = MakeTab(T("Ausgeblendet", "Hidden"), 130),
-	}
-	for key, btn in pairs(f.tabs) do
-		btn:SetScript("OnClick", function()
-			MV.nearTab = key
-			RefreshNear()
-		end)
+	-- Daylight UI übernehmen: Reiter von Daylight UI als Gruppe (gewählter in der Akzentfarbe mit Unterstreichung)
+	local function MakeTabAny(label, width)
+		local t = SEM.Style:Tab(f, label)
+		if t then
+			t:SetHeight(24)
+			return t
+		end
+		return MakeTab(label, width)
 	end
+	-- die Reiter bauen sich bei einem Themewechsel neu auf (SEM.Style:OnRestyle): Reiter des Themes oder die eigenen
+	local function BuildTabs()
+		for _, old in pairs(f.tabs or {}) do old:Hide() end
+		f.tabs = {
+			active = MakeTabAny(T("Aktiv", "Active"), 80),
+			hidden = MakeTabAny(T("Ausgeblendet", "Hidden"), 130),
+		}
+		for key, btn in pairs(f.tabs) do
+			btn:SetScript("OnClick", function()
+				MV.nearTab = key
+				RefreshNear()
+			end)
+		end
+	end
+	BuildTabs()
+	SEM.Style:OnRestyle(function()
+		BuildTabs()
+		if f:IsShown() then RefreshNear() end
+	end)
 
 	MV.AddMinButton(f, "minNear", function() RefreshNear() end)
+
+	-- Strahl-Schalter im Titelband: Beides (Abgabe-NPC und Gebiet), nur Questgeber, nur Gebiet, Aus. Er setzt worldArrow und worldArea.
+	do
+		local STATES = {
+			{ arrow = true, area = true, label = T("Beam: Beide", "Beam: both"), tip = T("Strahl über Questgeber und Gebiet", "Beam above quest giver and area") },
+			{ arrow = true, area = false, label = T("Beam: NPC", "Beam: NPC"), tip = T("Strahl nur über dem Abgabe-NPC", "Beam above the turn-in NPC only") },
+			{ arrow = false, area = true, label = T("Beam: Gebiet", "Beam: area"), tip = T("Strahl nur über dem Questgebiet", "Beam above the quest area only") },
+			{ arrow = false, area = false, label = T("Beam: Aus", "Beam: off"), tip = T("Kein Strahl in der Welt", "No beam in the world") },
+		}
+		local function Current()
+			local arrow, area = cfg.worldArrow ~= false, cfg.worldArea and true or false
+			for i, st in ipairs(STATES) do
+				if st.arrow == arrow and st.area == area then return i end
+			end
+			return 1
+		end
+		local bb = FlatButton(f, "", 40, 18, SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3])
+		bb:SetPoint("RIGHT", f.minFrame, "LEFT", -6, 0)
+		-- zwei Symbole: das Fragezeichen (Abgabe-NPC) und der Ring (Gebiet); ein Symbol, das aus ist, ist blass und grau
+		bb.npc = bb:CreateTexture(nil, "OVERLAY")
+		bb.npc:SetSize(14, 14)
+		bb.npc:SetPoint("LEFT", bb, "LEFT", 5, 0)
+		bb.npc:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
+		bb.area = bb:CreateTexture(nil, "OVERLAY")
+		bb.area:SetSize(16, 16)
+		bb.area:SetPoint("RIGHT", bb, "RIGHT", -4, 0)
+		bb.area:SetTexture("Interface/AddOns/SexyQuestHelper/media/ring.tga")
+		bb.area:SetVertexColor(0.35, 1, 0.5)
+		local function Lit(t, on) t:SetDesaturated(not on); t:SetAlpha(on and 1 or 0.3) end
+		local function Update()
+			local st = STATES[Current()]
+			Lit(bb.npc, st.arrow)
+			Lit(bb.area, st.area)
+		end
+		bb:SetScript("OnClick", function()
+			local nxt = STATES[Current() % #STATES + 1]
+			cfg.worldArrow, cfg.worldArea = nxt.arrow, nxt.area
+			Update()
+			if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end   -- Flächen auf der Karte mit ein- oder ausblenden
+			GameTooltip:SetOwner(bb, "ANCHOR_RIGHT")
+			GameTooltip:SetText(nxt.tip)
+			GameTooltip:Show()
+			RefreshNear()
+		end)
+		bb:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(STATES[Current()].tip)
+			GameTooltip:AddLine(T("Klick: nächster Zustand (Beide, NPC, Gebiet, Aus)", "Click: next state (both, NPC, area, off)"), 0.6, 0.6, 0.6)
+			GameTooltip:Show()
+		end)
+		bb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		f.beamButton = bb
+		bb.Update = Update
+		Update()
+	end
 
 	f:Hide()
 	SEM:Register(f, {
@@ -4108,7 +5834,7 @@ local function CreateNearUI()
 			{ type = "check", name = T("Erledigte Ziele ausblenden (sonst durchgestrichen)", "Hide finished goals (else struck through)"),
 				get = function() return cfg.nearHideDone end,
 				set = function(v) cfg.nearHideDone = v and true or false; RefreshNear() end },
-			MV.Spec("showButtons"), MV.Spec("showDist"), MV.Spec("showAccent"), MV.Spec("showChecks"), MV.Spec("showCounts"), MV.Spec("showBars"),
+			MV.Spec("showButtons"), MV.Spec("showDist"), MV.Spec("showLevel"), MV.Spec("colorLevel"), MV.Spec("showArrow"), MV.Spec("turnBanner"), MV.Spec("showTags"), MV.Spec("showAccent"), MV.Spec("showChecks"), MV.Spec("showCounts"), MV.Spec("showBars"),
 			MV.Spec("showDividers"), MV.Spec("showScroll"),
 			MV.Div("size"), MV.Spec("width"), MV.Spec("rowH"),
 			{ type = "slider", name = T("Größte Höhe der Liste (darüber scrollen)", "Largest list height (scroll beyond)"), min = 150, max = 900, step = 25,
@@ -4144,6 +5870,18 @@ local function CreateNearUI()
 				options = function() return SEM:SoundChannelOptions() end,
 				get = function() return cfg.nearSoundChannel end,
 				set = function(v) cfg.nearSoundChannel = v; pcall(NearSound.Play) end },
+			{ type = "check", behavior = true, name = T("Fertige Quests zeigen, wenn ihr Abgabe-NPC in der Nähe ist", "Show finished quests when their turn-in NPC is nearby"),
+				get = function() return cfg.turnIn ~= false end,
+				set = function(v) cfg.turnIn = v and true or false; RefreshNear() end },
+			{ type = "check", behavior = true, name = T("Signal, wenn alle in der Gruppe ein Ziel oder eine Quest erledigt haben", "Signal when everyone in the group has finished a goal or quest"),
+				get = function() return cfg.allDone ~= false end,
+				set = function(v) cfg.allDone = v and true or false end },
+			{ type = "check", behavior = true, name = T("Ton dazu", "Sound with it"),
+				get = function() return cfg.allDoneSound end,
+				set = function(v) cfg.allDoneSound = v and true or false end },
+			{ type = "select", behavior = true, name = T("Ton „Alle fertig“", "Sound \"everyone done\""), options = NearSound.Options,
+				get = function() return SEM:SoundKey(cfg.allDoneSoundKey) end,
+				set = function(v) cfg.allDoneSoundKey = v; pcall(SEM.PlaySound, SEM, v, cfg.nearSoundChannel or "Master") end },
 			{ type = "link", name = "SexyQuestHelper", frame = function() return ui end },
 		},
 		onMoved = function(self) db.anchoredHeight = self:GetHeight() end,
@@ -4157,6 +5895,7 @@ function Refresh()
 	RefreshMain()
 	RefreshHelp()
 	RefreshNear()
+	MV.CheckQuestsAllDone()
 end
 
 ---------------------------------------------------------------------------
@@ -4182,6 +5921,7 @@ local function DoScan(forceBroadcast)
 		end
 	end
 	wipe(ST.pointsCache)
+	wipe(ST.tags)
 	ignoreUntil = GetTime() + ST.IGNORE_AFTER_SCAN
 
 	local signature = myZoneKey .. ":" .. table.concat(SortedIds(myIds), ",")
@@ -4228,7 +5968,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		OnAddonMessage(...)
 	elseif event == "QUEST_DATA_LOAD_RESULT" then
 		Refresh()
-	elseif event == "QUEST_LOG_UPDATE" then
+	elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_WATCH_UPDATE" or event == "UNIT_QUEST_LOG_CHANGED" then
+		-- Ziele geschafft / Quest erfüllt: die Gebiete gleich neu rechnen (sie fragen den Stand live ab), nicht erst nach dem Scan
+		if MV.InvalidateAreas then MV.InvalidateAreas() end
+		if _G.WorldMapFrame and WorldMapFrame:IsShown() and MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
 		if GetTime() >= ignoreUntil or ProgressChanged() then QueueScan(false) end
 	elseif event == "CHAT_MSG_SYSTEM" then
 		OnSystemMessage(...)
@@ -4236,6 +5979,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- echte Aenderungen: immer scannen (QUEST_LOG_UPDATE wird nach einem Scan kurz
 		-- ignoriert und koennte sonst eine gleich danach angenommene Quest verschlucken)
 		QueueScan(false)
+		if event ~= "QUEST_ACCEPTED" then C_Timer.After(2, function() QueueScan(false) end) end   -- das Log ist gleich nach dem Abgeben oft noch nicht aktuell
 		-- Quest abgegeben: den anderen sofort melden (Typ "E" haengt an). Sonst erfahren sie es erst bei der naechsten Liste, die sie
 		-- schicken, und zeigen "Hat nicht" samt Teilen-Knopf, obwohl die Quest laengst abgegeben ist.
 		if event == "QUEST_TURNED_IN" then
@@ -4280,7 +6024,32 @@ frame:SetScript("OnEvent", function(_, event, ...)
 				if RefreshHelp then RefreshHelp() end
 				if RefreshNear then RefreshNear() end
 				if SexyQuestHelperAPI.ApplyTargets then SexyQuestHelperAPI.ApplyTargets() end   -- Quest-Aktionen (QuestTargets.lua)
+				if SexyQuestHelperAPI.ApplyLedger then SexyQuestHelperAPI.ApplyLedger() end     -- Quest-Ledger und sein Knopf (QuestLedger.lua)
 			end })
+		end
+		-- Die Gruppe "Allgemein" soll in der Seitenleiste ganz oben stehen: ihre Seite wird vor den Fenstern angemeldet (die Reihenfolge der Anmeldung bestimmt die Reihenfolge)
+		-- Allgemein: Farbe und Höhe des Strahls, Blizzards Questgebiete (der Knopf im Titelband von "Quests in der Nähe" schaltet Strahl und Flächen)
+		if SEM.RegisterPage then
+			SEM:RegisterPage({
+				name = "SexyQuestHelper: " .. T("Weltmarkierungen", "World markers"),
+				category = T("Allgemein", "General"),
+				addon = "SexyQuestHelper",
+				description = T("Strahl über dem Abgabe-NPC und dem Questgebiet, Flächen auf Karte und Minimap. Ein- und ausgeschaltet wird mit dem Knopf im Titelband von \"Quests in der Nähe\".",
+					"Beam above the turn-in NPC and the quest area, areas on the map and the minimap. Switched on and off with the button in the title band of \"Quests nearby\"."),
+				settings = {
+					{ type = "color", behavior = true, nopreview = true, hidden = function() return SEM.Style:AccentColor() ~= nil end,   -- mit Daylight UI gilt dessen Akzent
+						 name = T("Farbe des Strahls über dem Abgabe-NPC", "Color of the beam above the turn-in NPC"),
+						get = function() local c = cfg.worldColor; return c.r, c.g, c.b, 1 end,
+						set = function(r, g, b) cfg.worldColor = { r = r, g = g, b = b }; RefreshNear() end },
+					{ type = "check", behavior = true, nopreview = true, name = T("Blizzards eigene Questgebiete (Kreise) auf Karte und Minimap ausblenden", "Hide Blizzard's own quest areas (circles) on the map and the minimap"),
+						get = function() return cfg.hideBlobs ~= false end,
+						set = function(v) cfg.hideBlobs = v and true or false; MV.ApplyBlobs() end },
+					{ type = "slider", behavior = true, nopreview = true, min = 0, max = 120, step = 5,
+						name = T("Strahl über dem Abgabe-NPC anheben (Pixel)", "Raise the beam above the turn-in NPC (pixels)"),
+						get = function() return cfg.worldLift or 30 end,
+						set = function(v) cfg.worldLift = v; RefreshNear() end },
+				},
+			})
 		end
 		MV.ApplySizes()
 		ui = CreateUI() -- zuerst, damit /sqh auch bei spaeteren Fehlern funktioniert
@@ -4296,6 +6065,87 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		group = "sqh", groupName = "SexyQuestHelper",   -- Tabs im Edit-Mode-Dialog
 				description = T("Quests, die du im Fenster \"Quests in der Nähe\" per Rechtsklick ausgeblendet hast.", "Quests you hid with a right-click in the \"Quests nearby\" window."),
 				settings = { select(2, HiddenSettings()) },
+			})
+		end
+		-- Ersteinrichtung (SexyEditMode: Setup.lua): beim ersten Start fragt ein Fenster, was angezeigt werden soll; /sem setup SexyQuestHelper öffnet es wieder
+		if SEM.RegisterSetup then
+			local samples = _G.SexyQuestHelperSamples
+			local ICON, RING = "Interface/GossipFrame/ActiveQuestIcon", "Interface/AddOns/SexyQuestHelper/media/ring.tga"
+			local GREEN = { 0.42, 0.85, 0.6 }
+			local function BeamState() return cfg.worldArrow ~= false, cfg.worldArea and true or false end
+			local function SetBeam(value)
+				cfg.worldArrow = (value == "both" or value == "npc")
+				cfg.worldArea = (value == "both" or value == "area")
+				if nearUI and nearUI.beamButton then nearUI.beamButton.Update() end
+				if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+				RefreshNear()
+			end
+			local function BeamValue()
+				local arrow, area = BeamState()
+				return (arrow and area and "both") or (arrow and "npc") or (area and "area") or "off"
+			end
+			-- Zeichnung in der Kachel: links die Minimap mit der Fläche, rechts der Strahl über dem Questgeber (die echten Texturen); was die Wahl nicht zeigt, ist abgedunkelt
+				local function BeamScene(fr, value)
+					if not fr.mm then
+						fr.mm = fr:CreateTexture(nil, "ARTWORK")
+						fr.mm:SetTexture("Interface/Buttons/WHITE8x8")
+						fr.mm:SetVertexColor(0.16, 0.23, 0.23, 1)
+						fr:SetClipsChildren(true)
+						fr.mm:SetSize(60, 60)
+						fr.mm:SetPoint("CENTER", fr, "CENTER", -36, 0)
+						fr.ring = fr:CreateTexture(nil, "OVERLAY")
+						fr.ring:SetTexture(RING)
+						fr.ring:SetSize(46, 23)
+						fr.ring:SetPoint("CENTER", fr.mm, "CENTER", 0, 0)
+						fr.beam = fr:CreateTexture(nil, "ARTWORK")
+						fr.beam:SetTexture("Interface/AddOns/SexyQuestHelper/media/beam.tga")
+						fr.beam:SetSize(20, 84)
+						fr.beam:SetPoint("CENTER", fr, "CENTER", 36, -6)
+						fr.beam:SetBlendMode("ADD")
+						fr.icon = fr:CreateTexture(nil, "OVERLAY")
+						fr.icon:SetTexture(ICON)
+						fr.icon:SetSize(22, 22)
+						fr.icon:SetPoint("BOTTOM", fr.beam, "TOP", 0, -10)
+					end
+					local c = MV.AreaColor()
+					local npc, area = value == "both" or value == "npc", value == "both" or value == "area"
+					fr.ring:SetVertexColor(c[1], c[2], c[3], 1)
+					fr.beam:SetVertexColor(c[1], c[2], c[3], 1)
+					fr.ring:SetAlpha(area and 1 or 0.15)
+					fr.mm:SetAlpha(area and 1 or 0.5)
+					fr.beam:SetAlpha(npc and 1 or 0.12)
+					fr.icon:SetAlpha(npc and 1 or 0.12)
+				end
+				SEM:RegisterSetup("SexyQuestHelper", {
+					tiles = true, bigColumns = 4, tileHeight = 280, choiceHeight = 190,   -- Kachel-Ansicht: je Fenster eine Kachel mit Vorschau, darunter die Markierungen
+				title = T("Willkommen bei SexyQuestHelper", "Welcome to SexyQuestHelper"),
+				intro = T("Wähle, was angezeigt werden soll. Jede Kachel zeigt, wie es aussieht. Alles lässt sich später im Einstellungsfenster (/sem) ändern.",
+					"Choose what should be shown. Each tile shows what it looks like. You can change everything later in the settings window (/sem)."),
+				toggles = {
+					{ name = T("Questvergleich", "Quest comparison"), hint = T("Öffnet sich bei Unterschieden zur Gruppe", "Opens when your quests differ from the group's"),
+						get = function() return cfg.mainAuto ~= false end, set = function(v) cfg.mainAuto = v and true or false; Refresh() end,
+						sample = samples and samples.main },
+					{ name = T("Quests in der Nähe", "Quests nearby"), hint = T("Liste mit Entfernung und Pfeil", "List with distance and arrow"),
+						get = function() return cfg.nearEnabled end, set = function(v) cfg.nearEnabled = v and true or false; RefreshNear() end,
+						sample = samples and samples.near },
+					{ name = T("Mitspielern helfen", "Help your group"), hint = T("Was deiner Gruppe fehlt", "What your group needs"),
+						get = function() return cfg.helpAuto end, set = function(v) cfg.helpAuto = v and true or false; Refresh() end,
+						sample = samples and samples.help },
+					{ name = T("Quest-Aktionen", "Quest actions"), hint = T("Knöpfe für Mobs und Gegenstände", "Buttons for mobs and items"),
+						get = function() return SexyQuestHelperAPI.TargetsEnabled and SexyQuestHelperAPI.TargetsEnabled() end,
+						set = function(v) if SexyQuestHelperAPI.SetTargetsEnabled then SexyQuestHelperAPI.SetTargetsEnabled(v) end end,
+						sample = samples and samples.targets },
+				},
+				choices = {
+					{ name = T("Markierungen in der Welt", "Markers in the world"),
+						options = {
+							{ value = "both", name = T("Beides", "Both"), hint = T("Strahl über dem NPC und Fläche auf der Karte", "Beam over the NPC and area on the map"), scene = BeamScene },
+							{ value = "npc", name = T("Questgeber", "Quest giver"), hint = T("Nur der Strahl über dem Abgabe-NPC", "Only the beam over the turn-in NPC"), scene = BeamScene },
+							{ value = "area", name = T("Gebiet", "Area"), hint = T("Nur die markierte Fläche auf Karte und Minimap", "Only the marked area on the map and minimap"), scene = BeamScene },
+							{ value = "off", name = T("Aus", "Off"), hint = T("Keine Markierung", "No markers"), scene = BeamScene },
+						},
+						get = BeamValue, set = SetBeam },
+				},
 			})
 		end
 		-- Position ändert sich laufend: regelmäßig prüfen (nur, wenn das Fenster an ist oder offen steht)
@@ -4347,6 +6197,8 @@ for _, e in ipairs({ "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN" }) do
 	pcall(frame.RegisterEvent, frame, e) -- nicht in jedem Client vorhanden
 end
 pcall(frame.RegisterEvent, frame, "QUEST_DATA_LOAD_RESULT") -- nicht in jedem Client vorhanden
+pcall(frame.RegisterEvent, frame, "QUEST_WATCH_UPDATE")      -- Ziel einer Quest geschafft
+pcall(frame.RegisterUnitEvent, frame, "UNIT_QUEST_LOG_CHANGED", "player")
 
 -- Testmodus: simuliertes Gruppenmitglied (/sqh test und Vorschau im Edit Mode)
 function SetTestMode(on)
@@ -4469,6 +6321,50 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 		end
 		return
 	end
+	if arg == "hover" then MV.HoverDebug() return end   -- Diagnose: Maus über einem Gebiet der Minimap
+	if arg == "blobs" then   -- Diagnose: Blizzards Questgebiete (Kreise) ausblenden
+		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+		local map = _G.WorldMapFrame
+		say("hideBlobs=" .. tostring(cfg.hideBlobs) .. " (Standard " .. tostring(DEFAULTS.hideBlobs) .. "), ApplyBlobs=" .. tostring(MV.ApplyBlobs ~= nil))
+		local n, fill = 0, nil
+		if map and map.EnumeratePinsByTemplate then
+			for b in map:EnumeratePinsByTemplate("QuestBlobPinTemplate") do
+				n = n + 1
+				fill = b.GetFillAlpha and b:GetFillAlpha() or "?"
+			end
+		end
+		say("Weltkarte: " .. n .. " Pin(s) QuestBlobPinTemplate, Füllung " .. tostring(fill) .. ", Karte offen " .. tostring(map and map:IsShown()))
+		-- alle Pin-Vorlagen der Weltkarte mit Blob, Quest oder Area im Namen und wie viele davon da sind
+		if map and type(map.pinPools) == "table" then
+			local list = {}
+			for name, pool in pairs(map.pinPools) do
+				local low = tostring(name):lower()
+				if low:find("blob") or low:find("quest") or low:find("area") then
+					local count = 0
+					if type(pool) == "table" and pool.EnumerateActive then for _ in pool:EnumerateActive() do count = count + 1 end end
+					list[#list + 1] = tostring(name) .. "=" .. count
+				end
+			end
+			table.sort(list)
+			say("Pin-Vorlagen: " .. (#list > 0 and table.concat(list, ", ") or "keine mit Blob/Quest/Area"))
+		else
+			say("map.pinPools: nicht vorhanden")
+		end
+		local b1
+		if map and map.EnumeratePinsByTemplate then for pin in map:EnumeratePinsByTemplate("QuestBlobPinTemplate") do b1 = pin break end end
+		say("SetFillAlpha auf dem Pin: " .. tostring(type(b1) == "table" and type(b1.SetFillAlpha)) .. ", SetBorderAlpha: " .. tostring(type(b1) == "table" and type(b1.SetBorderAlpha)))
+		for _, kind in ipairs({ "QuestBlob", "TaskBlob", "ArchBlob" }) do
+			for _, part in ipairs({ "InsideAlpha", "OutsideAlpha" }) do
+				say("Minimap Set" .. kind .. part .. ": " .. tostring(Minimap["Set" .. kind .. part] ~= nil))
+			end
+		end
+		for _, kind in ipairs({ "QuestBlob", "TaskBlob", "ArchBlob" }) do
+			local ga, gs = Minimap["Get" .. kind .. "RingAlpha"], Minimap["Get" .. kind .. "RingScalar"]
+			say("Minimap " .. kind .. ": Alpha " .. tostring(ga and ga(Minimap)) .. ", Skala " .. tostring(gs and gs(Minimap)) .. ", Set vorhanden " .. tostring(Minimap["Set" .. kind .. "RingAlpha"] ~= nil))
+		end
+		pcall(MV.ApplyBlobs)
+		return
+	end
 	if arg == "near" or arg == "nähe" then
 		ST.nearForce = not (nearUI and nearUI:IsShown())
 		if not ST.nearForce then ST.nearDismissed = nearUI and nearUI.sig end
@@ -4479,6 +6375,15 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 		ST.helpForce = not (helpUI and helpUI:IsShown())
 		if not ST.helpForce then ST.helpDismissed = helpUI and helpUI.sig end
 		RefreshHelp()
+		return
+	end
+	-- Quest-Ledger (Session.lua, QuestLedger.lua) und Aufräumhilfe (Cleanup.lua)
+	if arg == "ledger" or arg == "stats" or arg == "statistik" or arg == "stats reset" or arg == "statistik reset" then
+		if SexyQuestHelperAPI.SessionCommand then SexyQuestHelperAPI.SessionCommand(arg:find("reset") ~= nil) end
+		return
+	end
+	if arg == "cleanup" or arg == "aufräumen" or arg == "aufraeumen" then
+		if SexyQuestHelperAPI.OpenCleanup then SexyQuestHelperAPI.OpenCleanup() end
 		return
 	end
 	if arg == "refresh" or arg == "scan" then

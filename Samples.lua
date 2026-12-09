@@ -11,13 +11,7 @@ local BAND_H, HEADER_H, QUEST_H, CARD_GAP = 30, 30, 24, 8
 local HELP_ROW_H, HELP_HEAD_H = 26, 28
 local GOAL_H, GOAL_TEXT_X, NEAR_ROW_H, CHIP_H = 25, 33, 26, 14
 
-local TONES = {
-	ok = { bg = { 0.082, 0.188, 0.11 }, fg = { 0.48, 0.88, 0.56 } },
-	warn = { bg = { 0.227, 0.173, 0.063 }, fg = { 0.94, 0.75, 0.29 } },
-	grey = { bg = { 0.16, 0.145, 0.12 }, fg = { 0.66, 0.61, 0.54 } },
-	lack = { bg = { 0.231, 0.102, 0.09 }, fg = { 1, 0.6, 0.56 } },
-	they = { bg = { 0.078, 0.157, 0.227 }, fg = { 0.53, 0.8, 1 } },
-}
+local TONES = SexyEditModeUI.TONES   -- gemeinsame Etikettenfarben (SexyEditMode)
 local CHIP_TONE = { open = "warn", done = "ok", none = "grey" }
 
 local function State()
@@ -77,7 +71,7 @@ end
 
 local function SetPill(pill, tone, text, width, height)
 	local t = TONES[tone]
-	pill.tex:SetColorTexture(t.bg[1], t.bg[2], t.bg[3], 1)
+	SexyEditModeUI.Style:Pill(pill.tex, t)
 	pill.text:SetTextColor(t.fg[1], t.fg[2], t.fg[3])
 	pill.text:SetText(text)
 	pill.tex:SetSize(width or (pill.text:GetStringWidth() + 18), height)
@@ -114,22 +108,25 @@ local function NewWindow(host, width, title, opts)
 	w:SetSize(width, 60)
 	w:SetPoint("TOPLEFT", host, "TOPLEFT")
 	w:SetBackdrop({
-		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		bgFile = "Interface\\Buttons\\WHITE8x8",
 		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 		edgeSize = 12,
 		insets = { left = 3, right = 3, top = 3, bottom = 3 },
 	})
-	w:SetBackdropColor(0.08, 0.065, 0.05, 0.96)
-	w:SetBackdropBorderColor(0.42, 0.34, 0.15, 1)
+	w:SetBackdropColor(0.08, 0.065, 0.05, 1)
+	w:SetBackdropBorderColor(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 	w.band = w:CreateTexture(nil, "BACKGROUND")
 	w.band:SetPoint("TOPLEFT", w, "TOPLEFT", 3, -3)
 	w.band:SetPoint("TOPRIGHT", w, "TOPRIGHT", -3, -3)
 	w.band:SetHeight(BAND_H - 3)
-	w.band:SetColorTexture(0.15, 0.12, 0.07, 1)
+	w.band:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 	w.title = w:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
+	if SexyEditModeUI and SexyEditModeUI.Style and SexyEditModeUI.Style.SpaceTitle then SexyEditModeUI.Style:SpaceTitle(w.title) end
 	w.title:SetPoint("TOPLEFT", 12, -9)
 	w.title:SetText(title)
 	w.close = CreateFrame("Button", nil, w, "UIPanelCloseButton")
+	-- ohne Schließen-Kreuz (bleibt versteckt, auch wenn der Code es zeigen will)
+	w.close:Hide(); w.close.Show = function() end; w.close.SetShown = function() end
 	w.close:SetPoint("TOPRIGHT", 2, 2)
 	w.close:EnableMouse(false)
 
@@ -150,10 +147,12 @@ local function NewWindow(host, width, title, opts)
 		w.zoneBg = w:CreateTexture(nil, "ARTWORK")
 		w.zoneBg:SetPoint("TOPRIGHT", w, "TOPRIGHT", -56, -7)
 		w.zoneBg:SetHeight(18)
-		w.zoneBg:SetColorTexture(0.165, 0.14, 0.10, 1)
+		w.zoneBg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
+		if SexyEditModeUI.Style and SexyEditModeUI.Style.Outline then SexyEditModeUI.Style:Outline(w.zoneBg) end
 		w.zone = w:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 		w.zone:SetPoint("CENTER", w.zoneBg, "CENTER", 0, 0)
 		w.zone:SetTextColor(0.78, 0.73, 0.64)
+		if SexyEditModeUI.Style.Badge then SexyEditModeUI.Style:Badge(w.zoneBg, w.zone) end
 	end
 
 	w.rows = {}
@@ -164,7 +163,7 @@ end
 local function Opacity(w, cfg)
 	w:SetBackdropColor(cfg.bgColor.r, cfg.bgColor.g, cfg.bgColor.b, cfg.opacity)
 	w:SetBackdropBorderColor(cfg.borderColor.r, cfg.borderColor.g, cfg.borderColor.b, 1)
-	w.band:SetColorTexture(0.15, 0.12, 0.07, cfg.opacity)   -- Titelband und Karten gehören dazu, sonst wäre nur der Rand durchsichtig
+	w.band:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], cfg.opacity)   -- Titelband und Karten gehören dazu, sonst wäre nur der Rand durchsichtig
 	-- Höhe der Titelleiste: Titel, Gebiets-Badge und "-"-Knopf sitzen mittig im Band
 	w.band:SetHeight(BAND_H - 3)
 	w.title:ClearAllPoints()
@@ -175,7 +174,7 @@ local function Opacity(w, cfg)
 	end
 	if w.minFrame then
 		w.minFrame:ClearAllPoints()
-		w.minFrame:SetPoint("RIGHT", w.band, "RIGHT", -29, 0)
+		w.minFrame:SetPoint("RIGHT", w.band, "RIGHT", -8, 0)
 	end
 end
 
@@ -193,11 +192,12 @@ local function MakeRow(w)
 	local row = CreateFrame("Frame", nil, w)
 	row.bg = row:CreateTexture(nil, "BACKGROUND")
 	row.bg:SetAllPoints()
+	SexyEditModeUI.Style:Surface(row.bg, "row")   -- Theme-Form der Fläche, wie im echten Fenster
 	row.divider = row:CreateTexture(nil, "BORDER")
 	row.divider:SetPoint("TOPLEFT")
 	row.divider:SetPoint("TOPRIGHT")
 	row.divider:SetHeight(1)
-	row.divider:SetColorTexture(0.21, 0.19, 0.14, 1)
+	row.divider:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 	row.accent = row:CreateTexture(nil, "ARTWORK")
 	row.accent:SetPoint("TOPLEFT")
 	row.accent:SetPoint("BOTTOMLEFT")
@@ -215,20 +215,22 @@ local function MakeRow(w)
 	row.share:SetPoint("RIGHT", row, "RIGHT", -8, 0)
 	row.share.bg = row.share:CreateTexture(nil, "BACKGROUND")
 	row.share.bg:SetAllPoints()
-	row.share.bg:SetColorTexture(0.15, 0.12, 0.07, 1)
+	row.share.bg:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 	row.share.text = row.share:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	row.share.text:SetAllPoints()
-	row.share.text:SetTextColor(0.91, 0.76, 0.42)
+	row.share.text:SetTextColor(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3])
 	-- dünner goldener Rand, immer genau ein Bildschirmpixel stark
 	do
 		local btn, edges = row.share, {}
 		for i, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
 			{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
 			local t = btn:CreateTexture(nil, "BORDER")
-			t:SetColorTexture(0.6, 0.49, 0.22, 1)
+			t:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 			t:SetPoint(e[1])
 			t:SetPoint(e[2])
 			edges[i] = { tex = t, horizontal = e[3] }
+			btn.boxEdges = btn.boxEdges or {}
+			btn.boxEdges[i] = t
 		end
 		local function Pixel()
 			local px = 1 / math.max(0.2, btn:GetEffectiveScale())
@@ -238,6 +240,10 @@ local function MakeRow(w)
 		end
 		Pixel()
 		btn:HookScript("OnShow", Pixel)
+	end
+	do
+		local SEMs = LibStub("SexyEditMode-1.0", true)
+		if SEMs and SEMs.Style then SEMs.Style:Button(row.share) end   -- Knopf des Themes, wie im echten Fenster
 	end
 	row.goals, row.chips = {}, {}
 	return row
@@ -278,7 +284,7 @@ local function LayoutChips(owner, list, right, top)
 		SetClassIcon(chip.icon, item.class)
 		chip.text:SetText(item.text)
 		local tone = TONES[CHIP_TONE[item.state] or "grey"]
-		chip.bg:SetColorTexture(tone.bg[1], tone.bg[2], tone.bg[3], 1)
+		SexyEditModeUI.Style:Pill(chip.bg, tone)
 		chip.text:SetTextColor(tone.fg[1], tone.fg[2], tone.fg[3])
 		local w = 4 + 12 + 4 + math.ceil(chip.text:GetStringWidth()) + 7
 		chip:SetWidth(w)
@@ -313,7 +319,7 @@ local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike)
 			g.barBg:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", GOAL_TEXT_X, 3)
 			g.barBg:SetPoint("BOTTOMRIGHT", g, "BOTTOMRIGHT", -8, 3)
 			g.barBg:SetHeight(3)
-			g.barBg:SetColorTexture(0.21, 0.19, 0.14, 1)
+			g.barBg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 			g.bar = g:CreateTexture(nil, "ARTWORK")
 			g.bar:SetPoint("BOTTOMLEFT", g.barBg, "BOTTOMLEFT")
 			g.bar:SetHeight(3)
@@ -360,15 +366,15 @@ local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike)
 			g.icon:SetSize(13, 13); g.icon:ClearAllPoints(); g.icon:SetPoint("TOPLEFT", g, "TOPLEFT", 14, -4)
 			g.icon:SetTexCoord(0, 1, 0, 1)
 			g.icon:SetDesaturated(false)
-			g.icon:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+			g.icon:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
 			g.icon:SetVertexColor(0.45, 0.9, 0.55)
 			g.text:SetTextColor(0.55, 0.78, 0.6)
 		else
 			g.icon:SetSize(13, 13); g.icon:ClearAllPoints(); g.icon:SetPoint("TOPLEFT", g, "TOPLEFT", 14, -4)
 			g.icon:SetTexCoord(0, 1, 0, 1)
 			g.icon:SetDesaturated(false)
-			g.icon:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
-			g.icon:SetVertexColor(0.75, 0.7, 0.6)
+			g.icon:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
+			g.icon:SetVertexColor(1, 1, 1)
 			g.text:SetTextColor(0.9, 0.87, 0.78)
 		end
 
@@ -426,7 +432,7 @@ local function Glow(row, cfg)
 		g:SetAllPoints()
 		g.tex = g:CreateTexture(nil, "OVERLAY")
 		g.tex:SetAllPoints()
-		g.tex:SetColorTexture(0.94, 0.75, 0.29, 1)
+		g.tex:SetColorTexture(SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3], 1)
 		g.tex:SetBlendMode("ADD")
 		g:Hide()
 		g:SetScript("OnUpdate", function(self, dt)
@@ -489,7 +495,7 @@ function S.main(host, c)
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", w, "TOPLEFT", 12, -y)
 		row:SetSize(W, h)
-		row.bg:SetColorTexture(0.145, 0.125, 0.10, cfg.opacity)
+		row.bg:SetColorTexture(SexyEditModeUI.ROWBG[1], SexyEditModeUI.ROWBG[2], SexyEditModeUI.ROWBG[3], cfg.opacity)
 		row.bg:Show()
 		if e.kind == "header" then
 			row.avatar:SetSize(cfg.avatarSize or 20, cfg.avatarSize or 20)
@@ -597,14 +603,14 @@ function S.help(host, c)
 
 	local entries = {
 		{ kind = "header", name = "Testmate", class = "MAGE", count = 2 },
-		{ kind = "quest", title = T("Wölfe im Wald", "Wolves in the woods"), pct = 60,
+		{ kind = "quest", title = T("Wölfe im Wald", "Wolves in the woods"), level = UnitLevel("player"), pct = 60,
 			goals = { { name = T("Wölfe getötet", "Wolves slain"), count = "5/8", frac = 5 / 8, itemIcon = "Interface/Icons/INV_Sword_04" }, { name = T("Fell gesammelt", "Pelt collected"), count = "1/1", frac = 1, done = true, itemIcon = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01" } } },
-		{ kind = "quest", title = T("Der verlorene Beutel", "The lost pouch"), pct = 100, ready = true,
-			goals = { { name = T("Beutel gefunden", "Pouch found"), count = "1/1", frac = 1, done = true } } },
+		{ kind = "quest", title = T("Der verlorene Beutel", "The lost pouch"), level = math.max(1, UnitLevel("player") - 4), pct = 100, ready = true,
+			goals = { { name = T("Beutel gefunden", "Pouch found"), count = "1/1", frac = 1, done = true, itemIcon = "Interface/Icons/INV_Misc_Bag_10" } } },
 		-- zweiter Mitspieler: erst damit ist der Abstand der Karten zu sehen
 		{ kind = "header", name = "Brom", class = "WARRIOR", count = 1 },
-		{ kind = "quest", title = T("Kräuter für den Heiler", "Herbs for the healer"), pct = 30,
-			goals = { { name = T("Friedensblumen gesammelt", "Peacebloom gathered"), count = "3/10", frac = 0.3 } } },
+		{ kind = "quest", title = T("Kräuter für den Heiler", "Herbs for the healer"), level = UnitLevel("player") + 3, pct = 30,
+			goals = { { name = T("Friedensblumen gesammelt", "Peacebloom gathered"), count = "3/10", frac = 0.3, itemIcon = "Interface/Icons/INV_Misc_Flower_02" } } },
 	}
 
 	local y, W = head + 8, WIDTH - 24
@@ -619,7 +625,7 @@ function S.help(host, c)
 		row:SetPoint("TOPLEFT", w, "TOPLEFT", 12, -y)
 		row:SetWidth(W)
 		local isHeader = e.kind == "header"
-		row.bg:SetColorTexture(isHeader and 0.165 or 0.145, isHeader and 0.14 or 0.125, isHeader and 0.10 or 0.10, cfg.opacity)
+		do local rb, lift = SexyEditModeUI.ROWBG, isHeader and 0.02 or 0; row.bg:SetColorTexture(rb[1] + lift, rb[2] + lift, rb[3] + lift, cfg.opacity) end   -- Kopfzeile etwas heller als die Quest-Zeilen, in der Zeilenfarbe des Themes
 		row.bg:Show()
 		local h
 		if isHeader then
@@ -643,8 +649,7 @@ function S.help(host, c)
 			row.fs:SetWidth(W - 10 - (e.ready and (60 + 8 + 6) or 8))
 			row.fs:SetWordWrap(true)
 			row.fs:SetJustifyV("TOP")
-			row.fs:SetText(e.title)
-			row.fs:SetTextColor(0.95, 0.92, 0.86)
+			S.Title(row.fs, e, cfg)
 			row.fs:Show()
 			if e.ready then SetPill(row.kind, "ok", T("Bereit", "Ready"), 60, 16) else HidePill(row.kind) end   -- kein Prozent-Etikett: die Ziele darunter zeigen den Stand
 			row.kind.tex:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -5)
@@ -694,6 +699,9 @@ function S.help(host, c)
 			if nx then parts[#parts + 1] = { name = T("Schriftgröße", "Font size"), x = nx, y = ny, w = math.min(nw, 120), h = nh, jump = T("Schriftgröße", "Font size") } end
 		else
 			parts[#parts + 1] = { name = T("Zeilenhöhe", "Row height"), x = 12, y = g.y, w = W, h = HELP_ROW_H, jump = T("Zeilenhöhe", "Row height") }
+			local lx, ly, lw, lh = Measure(w, row.fs)
+			if lx then parts[#parts + 1] = { name = T("Questlevel", "Quest level"), x = lx, y = ly, w = math.min(lw, 130), h = lh, jump = T("Questlevel vor dem Titel zeigen", "Show the quest level in front of the title"),
+				also = { T("Titel nach Schwierigkeit färben", "Color the title by difficulty") } } end
 			if cfg.showAccent ~= false then
 				parts[#parts + 1] = { name = T("Farbstreifen", "Stripe"), x = 12, y = g.y, w = math.max(cfg.accentW or 3, 4), h = HELP_ROW_H * 0.6, jump = T("Farbstreifen links zeigen", "Show the colored stripe on the left") }
 				parts[#parts + 1] = { name = T("Breite", "Width"), x = 12, y = g.y + HELP_ROW_H * 0.6, w = math.max(cfg.accentW or 3, 4), h = HELP_ROW_H * 0.4, jump = T("Breite des Farbstreifens", "Width of the colored stripe") }
@@ -741,6 +749,17 @@ end
 
 local MAX_VIEW_DEFAULT = 400
 
+-- Questtitel mit Level und Schwierigkeitsfarbe wie in den echten Fenstern (Einstellungen showLevel und colorLevel)
+function S.Title(fs, e, cfg)
+	local r, g, b = 0.95, 0.92, 0.86
+	if cfg.colorLevel ~= false and e.level then
+		local c = GetQuestDifficultyColor and GetQuestDifficultyColor(e.level)
+		if c then r, g, b = c.r, c.g, c.b end
+	end
+	fs:SetText((cfg.showLevel ~= false and e.level) and ("[" .. e.level .. "] " .. e.title) or e.title)
+	fs:SetTextColor(r, g, b)
+end
+
 function S.near(host, c)
 	local st = State()
 	if not st then return nil end
@@ -755,13 +774,17 @@ function S.near(host, c)
 		c.win.content:SetPoint("TOPLEFT")
 		c.win.track = c.win.view:CreateTexture(nil, "ARTWORK")
 		c.win.track:SetWidth(3)
-		c.win.track:SetColorTexture(0.21, 0.19, 0.14, 1)
+		c.win.track:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 		c.win.thumb = c.win.view:CreateTexture(nil, "OVERLAY")
 		c.win.thumb:SetWidth(3)
-		c.win.thumb:SetColorTexture(0.91, 0.76, 0.42, 0.9)
+		c.win.thumb:SetColorTexture(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3], 0.9)
 		c.t0 = GetTime()
 		c.win:SetScript("OnUpdate", function()
 			local now = GetTime()
+			-- Richtungspfeile: drehen sich langsam hin und her, als liefe man an den Zielen vorbei
+			for i, row in ipairs(c.win.rows) do
+				if row.arrowTex and row.arrowTex:IsShown() then row.arrowTex:SetRotation(math.sin((now - c.t0) * 0.6 + i * 1.7) * 1.2 + i) end
+			end
 			local row2 = c.win.rows[2]
 			if row2 and row2:IsShown() and cfg.showDist ~= false then
 				-- Entfernung zählt herunter, alle 8 Sekunden leuchtet die zweite Quest auf ("neu in Reichweite")
@@ -783,12 +806,47 @@ function S.near(host, c)
 	Sizes(cfg)
 	Opacity(w, cfg)
 	local band = SetHeader(w, cfg.hideHeaderNear, cfg)
+	-- Strahl-Schalter wie im echten Fenster (Beam: Beide / NPC / Gebiet / Aus), links neben dem Minimieren-Knopf
+	if not w.beamFrame then
+		local bb = CreateFrame("Frame", nil, w)
+		bb:SetSize(40, 18)
+		bb.bg = bb:CreateTexture(nil, "BACKGROUND")
+		bb.bg:SetAllPoints()
+		bb.npc = bb:CreateTexture(nil, "OVERLAY")
+		bb.npc:SetSize(14, 14)
+		bb.npc:SetPoint("LEFT", bb, "LEFT", 5, 0)
+		bb.npc:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
+		bb.area = bb:CreateTexture(nil, "OVERLAY")
+		bb.area:SetSize(16, 16)
+		bb.area:SetPoint("RIGHT", bb, "RIGHT", -4, 0)
+		bb.area:SetTexture("Interface/AddOns/SexyQuestHelper/media/ring.tga")
+		bb.area:SetVertexColor(0.35, 1, 0.5)
+		w.beamFrame = bb
+	end
+	do
+		local bb = w.beamFrame
+		bb.bg:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
+		bb:ClearAllPoints()
+		bb:SetPoint("RIGHT", w.minFrame, "LEFT", -6, 0)
+		local arrow, area = cfg.worldArrow ~= false, cfg.worldArea and true or false
+		bb.npc:SetDesaturated(not arrow); bb.npc:SetAlpha(arrow and 1 or 0.3)
+		bb.area:SetDesaturated(not area); bb.area:SetAlpha(area and 1 or 0.3)
+		bb:SetShown(not cfg.hideHeaderNear and cfg.showButtons ~= false)
+	end
 	-- Reiterleiste unter dem Titelband (wie im echten Fenster): Aktiv gewählt, Ausgeblendet mit Anzahl
 	local TAB_H = 32
 	if not w.tabs then
 		w.tabs = {}
+		local SEMt = LibStub("SexyEditMode-1.0", true)
 		for i, label in ipairs({ T("Aktiv", "Active"), T("Ausgeblendet (2)", "Hidden (2)") }) do
-			local t = CreateFrame("Frame", nil, w)
+			local dt = SEMt and SEMt.Style and SEMt.Style:Tab(w, label)   -- Daylight UI übernehmen: wie im echten Fenster
+			if dt then
+				dt:SetHeight(24)
+				dt:EnableMouse(false)
+				w.tabs[i] = dt
+			end
+			local t = not dt and CreateFrame("Frame", nil, w)
+			if not dt then
 			t:SetSize(i == 1 and 80 or 130, 22)
 			t.bg = t:CreateTexture(nil, "BACKGROUND")
 			t.bg:SetAllPoints()
@@ -798,19 +856,27 @@ function S.near(host, c)
 			for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
 				{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
 				local x = t:CreateTexture(nil, "BORDER")
-				x:SetColorTexture(0.42, 0.34, 0.15, 1)
+				x:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 				x:SetPoint(e[1])
 				x:SetPoint(e[2])
 				if e[3] then x:SetHeight(1) else x:SetWidth(1) end
 			end
 			w.tabs[i] = t
+			end
 		end
-		w.tabs[1].bg:SetColorTexture(0.42, 0.34, 0.15, 1)
-		w.tabs[1].text:SetTextColor(1, 0.9, 0.7)
-		w.tabs[2].bg:SetColorTexture(0.15, 0.12, 0.07, 1)
-		w.tabs[2].text:SetTextColor(0.91, 0.76, 0.42)
+		if w.tabs[1].Pick then
+			w.tabs[1].Pick(true)
+			w.tabs[2].Pick(false)
+		else
+			w.tabs[1].bg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
+			w.tabs[1].text:SetTextColor(1, 0.9, 0.7)
+			w.tabs[2].bg:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
+			w.tabs[2].text:SetTextColor(SexyEditModeUI.GOLD[1], SexyEditModeUI.GOLD[2], SexyEditModeUI.GOLD[3])
+		end
 	end
-	for _, t in ipairs(w.tabs) do t:SetWidth(math.max(60, math.ceil(t.text:GetStringWidth()) + 24)) end
+	for _, t in ipairs(w.tabs) do
+		if t.FitWidth then t.FitWidth(24, 60) else t:SetWidth(math.max(60, math.ceil(t.text:GetStringWidth()) + 24)) end
+	end
 	w.tabs[1]:ClearAllPoints()
 	w.tabs[1]:SetPoint("TOPLEFT", w, "TOPLEFT", 10, -(band + 7))
 	w.tabs[2]:ClearAllPoints()
@@ -819,22 +885,78 @@ function S.near(host, c)
 	local mates = cfg.nearMates
 
 	local entries = {
-		{ title = T("Wölfe im Wald", "Wolves in the woods"), dist = 34,
+		{ title = T("Wölfe im Wald", "Wolves in the woods"), level = UnitLevel("player"), dist = 34, tag = T("Gruppe 3", "Group 3"),
 			questMates = mates and { { class = "MAGE", text = "?", state = "none" } } or nil,
 			goals = {
 				{ name = T("Wölfe getötet", "Wolves slain"), count = "5/8", frac = 5 / 8, itemIcon = "Interface/Icons/INV_Sword_04",
 					mates = mates and { { class = "MAGE", text = "3/8", state = "open" }, { class = "WARRIOR", text = "8/8", state = "done" } } or nil },
 				{ name = T("Fell gesammelt", "Pelt collected"), count = "1/1", frac = 1, done = true, itemIcon = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01" },
 			} },
-		{ title = T("Der verlorene Beutel", "The lost pouch"), dist = 41,
-			goals = { { name = T("Beutel gefunden", "Pouch found"), count = "0/1", frac = 0,
+		{ title = T("Der verlorene Beutel", "The lost pouch"), level = math.max(1, UnitLevel("player") - 4), dist = 41,
+			goals = { { name = T("Beutel gefunden", "Pouch found"), count = "0/1", frac = 0, itemIcon = "Interface/Icons/INV_Misc_Bag_10",
 				mates = mates and { { class = "MAGE", text = "1/1", state = "done" } } or nil } } },
-		{ title = T("Kräuter für den Heiler", "Herbs for the healer"), dist = 52,
-			goals = { { name = T("Friedensblumen gesammelt", "Peacebloom gathered"), count = "7/10", frac = 0.7 } } },
+		{ title = T("Kräuter für den Heiler", "Herbs for the healer"), level = UnitLevel("player") + 3, dist = 52,
+			goals = { { name = T("Friedensblumen gesammelt", "Peacebloom gathered"), count = "7/10", frac = 0.7, itemIcon = "Interface/Icons/INV_Misc_Flower_02" } } },
 	}
 
 	local contentW = WIDTH - 24
 	local y = 8
+	-- Abgabe-Banner (Einstellung "Nächste Abgabe als Banner oben zeigen")
+	local bn = c.banner
+	if not bn then
+		bn = CreateFrame("Frame", nil, w.content)
+		bn.fill = bn:CreateTexture(nil, "BACKGROUND")
+		bn.fill:SetAllPoints()
+		bn.fill:SetColorTexture(0.12, 0.26, 0.16, 1)
+		bn.edge = bn:CreateTexture(nil, "BORDER")
+		bn.edge:SetColorTexture(0.18, 0.42, 0.24, 1)
+		bn.edge:SetPoint("TOPLEFT", -1, 1)
+		bn.edge:SetPoint("BOTTOMRIGHT", 1, -1)
+		bn.fill:SetDrawLayer("BACKGROUND", 1)
+		bn.arrow = bn:CreateTexture(nil, "OVERLAY")
+		bn.arrow:SetSize(36, 36)
+		bn.arrow:SetPoint("LEFT", bn, "LEFT", 6, 0)
+		bn.arrow:SetTexture("Interface/AddOns/SexyQuestHelper/media/arrow.tga")
+		bn.arrow:SetVertexColor(0.55, 1, 0.65)
+		if SexyQuestHelperAPI.AddArrowFx then bn.arrowFx = SexyQuestHelperAPI.AddArrowFx(bn, bn.arrow) end
+		bn.head = bn:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+		bn.head:SetPoint("TOPLEFT", bn, "TOPLEFT", 66, -9)
+		bn.head:SetTextColor(0.48, 0.88, 0.56)
+		bn.npc = bn:CreateFontString(nil, "OVERLAY", "SexyQuestHelperBanner")
+		bn.npc:SetPoint("TOPLEFT", bn.head, "BOTTOMLEFT", 0, -1)
+		bn.npc:SetTextColor(0.95, 0.92, 0.86)
+		bn.sub = bn:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+		bn.sub:SetPoint("TOPLEFT", bn.npc, "BOTTOMLEFT", 0, -2)
+		bn.sub:SetTextColor(0.75, 0.91, 0.78)
+		bn.dist = bn:CreateFontString(nil, "OVERLAY", "SexyQuestHelperBanner")
+		bn.dist:SetPoint("TOPRIGHT", bn, "TOPRIGHT", -12, -14)
+		bn.dist:SetTextColor(1, 1, 1)
+		bn.unit = bn:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
+		bn.unit:SetPoint("TOPRIGHT", bn.dist, "BOTTOMRIGHT", 0, -1)
+		bn.unit:SetTextColor(1, 1, 1)
+		bn.head:SetText(T("JETZT ABGEBEN", "TURN IN NOW"))
+		bn.npc:SetText(T("Hauptmann Thorn", "Captain Thorn"))
+		bn.sub:SetText(T("Der verlorene Beutel", "The lost pouch"))
+		bn.dist:SetText("62")
+		bn.unit:SetText(T("Meter", "yards"))
+		c.banner = bn
+	end
+	local bannerH = 62
+	local showBanner = cfg.turnBanner ~= false
+	bn:SetShown(showBanner)
+	if showBanner then
+		bn:ClearAllPoints()
+		bn:SetPoint("TOPLEFT", w.content, "TOPLEFT", 12, -y)
+		bn:SetSize(contentW, bannerH)
+		local rot = 0.6 + math.sin(GetTime() * 0.6) * 0.8
+		bn.arrow:SetRotation(rot)
+		if bn.arrowFx then bn.arrowFx.Apply(rot, 1) end   -- Schatten, Rand und Glanz drehen mit (sonst steht ein zweiter Pfeil daneben)
+		do   -- Akzent von Daylight UI, wie im echten Banner
+			local SEMb = LibStub("SexyEditMode-1.0", true)
+			if not (SEMb and SEMb.Style and SEMb.Style:Accent(bn.arrow)) then bn.arrow:SetVertexColor(0.55, 1, 0.65) end
+		end
+		y = y + bannerH + 4
+	end
 	for i, e in ipairs(entries) do
 		local row = w.rows[i]
 		if not row then
@@ -847,27 +969,53 @@ function S.near(host, c)
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", w.content, "TOPLEFT", 12, -y)
 		row:SetWidth(contentW)
-		row.bg:SetColorTexture(0.145, 0.125, 0.10, cfg.opacity)
+		row.bg:SetColorTexture(SexyEditModeUI.ROWBG[1], SexyEditModeUI.ROWBG[2], SexyEditModeUI.ROWBG[3], cfg.opacity)
 		row.bg:Show()
 		row.divider:SetShown(i > 1 and cfg.showDividers ~= false)
-		row.accent:SetColorTexture(0.94, 0.75, 0.29, 1)
+		row.accent:SetColorTexture(SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3], 1)
 		row.accent:SetWidth(cfg.accentW or 3)
 		row.accent:SetShown(cfg.showAccent ~= false)
 		row.fs:SetFontObject("SexyQuestHelperText")
 		row.fs:SetPoint("TOPLEFT", row, "TOPLEFT", 10, -6)
 		row.fs:SetWordWrap(false)
-		row.fs:SetText(e.title)
-		row.fs:SetTextColor(0.95, 0.92, 0.86)
+		-- Questlevel und Schwierigkeitsfarbe wie im echten Fenster (Beispiel: Stufe 12 in Gelb, 10 in Grün, 20 in Orange)
+		S.Title(row.fs, e, cfg)
 		row.fs:Show()
 		local showDist = cfg.showDist ~= false
 		if showDist then SetPill(row.kind, "they", e.dist .. " m", nil, 16) end
 		row.kind.tex:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -5)
-		local qw = LayoutChips(row, e.questMates, 8 + (showDist and (row.kind.tex:GetWidth() + 4) or 0), 6)
-		if showDist then
-			row.fs:SetPoint("RIGHT", row.kind.tex, "LEFT", -(6 + ((qw > 0) and (qw + 4) or 0)), 0)
-		else
-			row.fs:SetPoint("RIGHT", row, "RIGHT", -(8 + ((qw > 0) and (qw + 4) or 0)), 0)
+		local right = 8 + (showDist and (row.kind.tex:GetWidth() + 4) or 0)
+		-- Richtungspfeil vor der Entfernung (wie im echten Fenster)
+		if not row.arrowTex then
+			row.arrowTex = row:CreateTexture(nil, "OVERLAY")
+			row.arrowTex:SetSize(16, 16)
+			row.arrowTex:SetTexture("Interface/AddOns/SexyQuestHelper/media/arrow.tga")
+			do   -- Akzentfarbe (mit Daylight UI dessen Akzent, auch als Verlauf), wie im echten Fenster
+				local SEMa = LibStub("SexyEditMode-1.0", true)
+				if not (SEMa and SEMa.Style and SEMa.Style:Accent(row.arrowTex)) then
+					row.arrowTex:SetVertexColor(SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3])
+				end
+			end
 		end
+		row.arrowTex:SetShown(cfg.showArrow ~= false)
+		if cfg.showArrow ~= false then
+			row.arrowTex:ClearAllPoints()
+			row.arrowTex:SetPoint("CENTER", row, "TOPRIGHT", -(right + 8), -13)
+			right = right + 16 + 4
+		end
+		local qw = LayoutChips(row, e.questMates, right, 6)
+		if qw > 0 then right = right + qw + 4 end
+		-- Gruppen-/Elite-Etikett vor den Chips (wie im echten Fenster)
+		row.tagPill = row.tagPill or MakePill(row)
+		if e.tag and cfg.showTags ~= false then
+			SetPill(row.tagPill, "lack", e.tag, nil, 16)
+			row.tagPill.tex:ClearAllPoints()
+			row.tagPill.tex:SetPoint("TOPRIGHT", row, "TOPRIGHT", -right, -5)
+			right = right + row.tagPill.tex:GetWidth() + 4
+		else
+			HidePill(row.tagPill)
+		end
+		row.fs:SetPoint("RIGHT", row, "RIGHT", -(right + 2), 0)
 		-- wie im echten Fenster: erledigte Ziele ausgeblendet oder durchgestrichen (Option)
 		local goals = e.goals
 		if cfg.nearHideDone then
@@ -918,12 +1066,22 @@ function S.near(host, c)
 		{ name = T("Höhe der Liste", "List height"), x = 4, y = head + viewH, w = WIDTH - 8, h = 10, jump = T("Größte Höhe der Liste (darüber scrollen)", "Largest list height (scroll beyond)"),
 			also = { T("Scrollbalken zeigen", "Show the scroll bar") } },
 	}
+	if showBanner then
+		parts[#parts + 1] = { name = T("Abgabe-Banner", "Turn-in banner"), x = 12, y = head + 8, w = contentW, h = bannerH,
+			jump = T("Nächste Abgabe als Banner oben zeigen", "Show the next turn-in as a banner on top") }
+	end
 	if not cfg.hideHeaderNear then
 		parts[#parts + 1] = { name = T("Höhe der Titelleiste", "Height of the title band"), x = 0, y = band - 5, w = WIDTH, h = 5, jump = T("Höhe der Titelleiste", "Height of the title band") }
 		parts[#parts + 1] = { name = T("Knöpfe", "Buttons"), x = WIDTH - 30, y = 0, w = 30, h = band, jump = T("Knöpfe in der Titelleiste zeigen", "Show the buttons in the title band") }
 	end
 	parts[#parts + 1] = { name = T("Randfarbe", "Border color"), x = 0, y = H - 5, w = WIDTH, h = 5, jump = T("Randfarbe", "Border color") }
 	parts[#parts + 1] = { name = T("Hintergrundfarbe", "Background color"), x = 5, y = H - 12, w = WIDTH - 10, h = 7, jump = T("Hintergrundfarbe", "Background color") }
+	if not cfg.hideHeaderNear and cfg.showButtons ~= false and w.beamFrame then
+		local bx, by, bw, bh = Measure(w, w.beamFrame)
+		if bx then parts[#parts + 1] = { name = T("Strahl", "Beam"), x = bx, y = by, w = bw, h = bh,
+			jump = T("Farbe des Strahls über dem Abgabe-NPC", "Color of the beam above the turn-in NPC"),
+			also = { T("Strahl über dem Abgabe-NPC anheben (Pixel)", "Raise the beam above the turn-in NPC (pixels)") } } end
+	end
 	if not cfg.hideHeaderNear and cfg.showButtons ~= false then
 		local mx, my, mw, mh = Measure(w, w.minFrame)
 		if mx then parts[#parts + 1] = { name = T("Im Kampf", "In combat"), x = mx, y = my, w = mw, h = mh, jump = T("Im Kampf", "In combat") } end
@@ -947,6 +1105,14 @@ function S.near(host, c)
 				if cfg.showDist ~= false then
 					local dx, dy, dw, dh = Measure(w, row.kind.tex)
 					if dx then parts[#parts + 1] = { name = T("Entfernung", "Distance"), x = dx, y = dy, w = dw, h = dh, jump = T("Entfernung zeigen", "Show the distance") } end
+				end
+				if row.arrowTex and row.arrowTex:IsShown() then
+					local ax, ay, aw, ah = Measure(w, row.arrowTex)
+					if ax then parts[#parts + 1] = { name = T("Richtungspfeil", "Direction arrow"), x = ax, y = ay, w = aw, h = ah, jump = T("Richtungspfeil zum Ziel bzw. Abgabe-NPC zeigen", "Show a direction arrow to the goal or turn-in NPC") } end
+				end
+				if row.tagPill and row.tagPill.tex:IsShown() then
+					local tx, ty, tw, th = Measure(w, row.tagPill.tex)
+					if tx then parts[#parts + 1] = { name = T("Etikett", "Label"), x = tx, y = ty, w = tw, h = th, jump = T("Gruppen- und Elite-Etiketten zeigen", "Show group and elite labels") } end
 				end
 			end
 			for _, goal in ipairs(row.goals) do
@@ -974,7 +1140,8 @@ function S.near(host, c)
 		if row and row:IsShown() then
 			local fx, fy, fw, fh = Measure(w, row.fs)
 			if fx and fy + fh <= head + viewH then
-				parts[#parts + 1] = { name = T("Schriftgröße", "Font size"), x = fx, y = fy, w = math.min(fw, 130), h = fh, jump = T("Schriftgröße", "Font size") }
+				parts[#parts + 1] = { name = T("Schriftgröße", "Font size"), x = fx, y = fy, w = math.min(fw, 130), h = fh, jump = T("Schriftgröße", "Font size"),
+					also = { T("Questlevel vor dem Titel zeigen", "Show the quest level in front of the title"), T("Titel nach Schwierigkeit färben", "Color the title by difficulty") } }
 			end
 			if mates then
 				local owners = { row }
@@ -1028,7 +1195,7 @@ function S.targets(host, c)
 
 	local HEAD, PAD = 28, 8
 	local size, perRow, gap = db.iconSize or 28, db.perRow or 6, db.gap or 6
-	local opacity = db.opacity or ui.BG[4] or 0.96
+	local opacity = db.opacity or ui.BG[4] or 1
 	local showCount = db.showCount ~= false
 	-- gemeinsamer Stil (wie im Fenster, QuestTargets.lua): Rahmen, Hintergrund, Deckkraft, Icon-Rahmen
 	local style = SEM.StyleOn and SEM:StyleOn("SexyQuestHelper") and SEM:GetStyle() or nil
@@ -1046,6 +1213,7 @@ function S.targets(host, c)
 		w.band:SetHeight(HEAD - 3)
 		w.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], ui.BAND[4] or 1)
 		w.title = w:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
+		if SexyEditModeUI and SexyEditModeUI.Style and SexyEditModeUI.Style.SpaceTitle then SexyEditModeUI.Style:SpaceTitle(w.title) end
 		w.title:SetPoint("LEFT", w.band, "LEFT", 8, 0)
 		w.title:SetTextColor(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3])
 		w.title:SetText(T("Quest-Aktionen", "Quest actions"))
@@ -1065,6 +1233,7 @@ function S.targets(host, c)
 	local bgc, edgec = style and style.bg or ui.BG, style and style.borderColor or ui.EDGE
 	w:SetBackdropColor(bgc[1], bgc[2], bgc[3], opacity)
 	w:SetBackdropBorderColor(edgec[1], edgec[2], edgec[3], edgec[4] or 1)
+	SEM.Style:Window(w, style ~= nil)
 	w.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], opacity)
 
 	local compact = db.compact and true or false
@@ -1073,11 +1242,7 @@ function S.targets(host, c)
 	local HEAD_H, SEC_GAP = 22, 8
 	local headGap = db.headGap or 6
 	-- Gruppenzeile wie in SexyHarvester: dunkles Band über die Breite, links das Etikett (Badge) mit dem Questnamen
-	local TONES = {
-		{ bg = { 0.082, 0.188, 0.11 }, fg = { 0.48, 0.88, 0.56 } },
-		{ bg = { 0.227, 0.173, 0.063 }, fg = { 0.94, 0.75, 0.29 } },
-		{ bg = { 0.078, 0.157, 0.227 }, fg = { 0.53, 0.8, 1 } },
-	}
+	local TONES = { SexyEditModeUI.TONES.ok, SexyEditModeUI.TONES.warn, SexyEditModeUI.TONES.they }   -- gemeinsame Etikettenfarben (SexyEditMode)
 	local list = {
 		{ name = T("Beispiel-Monster", "Sample mob"), have = 3, need = 8, quest = T("Beispiel-Quest", "Sample quest") },
 		{ name = T("Noch ein Monster", "Another mob"), have = 0, need = 5, quest = T("Beispiel-Quest", "Sample quest") },
@@ -1173,10 +1338,10 @@ function S.targets(host, c)
 			hf.distBg = hf:CreateTexture(nil, "ARTWORK")
 			hf.distBg:SetHeight(16)
 			hf.distBg:SetPoint("RIGHT", hf, "RIGHT", -6, 0)
-			hf.distBg:SetColorTexture(0.078, 0.157, 0.227, 1)
+			SexyEditModeUI.Style:Pill(hf.distBg, SexyEditModeUI.TONES.they)
 			hf.distText = hf:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			hf.distText:SetPoint("CENTER", hf.distBg, "CENTER")
-			hf.distText:SetTextColor(0.53, 0.8, 1)
+			hf.distText:SetTextColor(SexyEditModeUI.TONES.they.fg[1], SexyEditModeUI.TONES.they.fg[2], SexyEditModeUI.TONES.they.fg[3])
 			w.heads[i] = hf
 		end
 		local tone = TONES[(i - 1) % #TONES + 1]
@@ -1184,7 +1349,7 @@ function S.targets(host, c)
 		hf:SetPoint("TOPLEFT", w, "TOPLEFT", 4, -h.y)
 		hf:SetWidth(W - 8)
 		hf.bg:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], opacity)
-		hf.pill:SetColorTexture(tone.bg[1], tone.bg[2], tone.bg[3], 1)
+		SexyEditModeUI.Style:Pill(hf.pill, tone)
 		hf.label:SetTextColor(tone.fg[1], tone.fg[2], tone.fg[3])
 		hf.label:SetText(h.title)
 		-- Entfernung als Etikett rechts (Einstellung "Entfernung zeigen")
@@ -1230,13 +1395,13 @@ function S.targets(host, c)
 			ic.count = ic.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			ic.count:SetPoint("TOP", ic, "BOTTOM", 0, -2)
 			ic.moreBg = ic.over:CreateTexture(nil, "BACKGROUND")
-			ic.moreBg:SetColorTexture(0.078, 0.157, 0.227, 0.9)
+			SexyEditModeUI.Style:Pill(ic.moreBg, SexyEditModeUI.TONES.they)
 			ic.more = ic.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			ic.more:SetPoint("TOPRIGHT", ic, "TOPRIGHT", -2, -2)
-			ic.more:SetTextColor(0.53, 0.8, 1)
+			ic.more:SetTextColor(SexyEditModeUI.TONES.they.fg[1], SexyEditModeUI.TONES.they.fg[2], SexyEditModeUI.TONES.they.fg[3])
 			ic.moreBg:SetPoint("TOPLEFT", ic.more, "TOPLEFT", -2, 1)
 			ic.moreBg:SetPoint("BOTTOMRIGHT", ic.more, "BOTTOMRIGHT", 2, -1)
-			ic.label = ic.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
+			ic.label = ic.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 			ic.label:SetJustifyH("LEFT")
 			ic.label:SetWordWrap(false)
 			w.icons[i] = ic

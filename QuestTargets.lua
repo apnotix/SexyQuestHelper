@@ -16,11 +16,7 @@ local function T(d, e) return de and d or e end
 local HEAD, MAX_ICONS, PAD = 28, 40, 8
 local HEAD_H, SEC_GAP = 22, 8   -- Höhe der Quest-Zeile, Abstand zwischen den Abschnitten
 -- Gruppenzeile wie in SexyHarvester: dunkles Band über die Breite, links das Etikett (Badge) mit dem Questnamen
-local TONES = {
-	{ bg = { 0.082, 0.188, 0.11 }, fg = { 0.48, 0.88, 0.56 } },
-	{ bg = { 0.227, 0.173, 0.063 }, fg = { 0.94, 0.75, 0.29 } },
-	{ bg = { 0.078, 0.157, 0.227 }, fg = { 0.53, 0.8, 1 } },
-}
+local TONES = { SexyEditModeUI.TONES.ok, SexyEditModeUI.TONES.warn, SexyEditModeUI.TONES.they }   -- gemeinsame Etikettenfarben (SexyEditMode)
 local SKULL = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
 
 local function Cfg()
@@ -125,6 +121,7 @@ local function Gather(debug)
 			if inZone then
 				-- Gegenstand, den die Quest benutzen lässt (Knopf im Questlog): erscheint im Fenster, solange man im Questgebiet ist
 				if Get("showItems", true) then
+					local gotItem = false
 					local okItem, link, icon, _, showComplete = pcall(function()
 						if GetQuestLogSpecialItemInfo then return GetQuestLogSpecialItemInfo(i) end
 						if C_QuestLog and C_QuestLog.GetQuestLogSpecialItemInfo then return C_QuestLog.GetQuestLogSpecialItemInfo(i) end
@@ -135,6 +132,22 @@ local function Gather(debug)
 						if itemID then
 							if debug then print("   Questgegenstand: " .. link) end
 							out[#out + 1] = { name = link:match("%[(.-)%]") or ("item:" .. itemID), have = 0, need = 0, quest = title, questId = id, item = itemID, icon = icon }
+							gotItem = true
+						end
+					end
+					-- Das Questlog nennt nicht jeden Questgegenstand (z. B. den Knüppel "Foreman's Blackjack" bei "Lazy Peons"): dann die Gegenstände,
+					-- die die Quest laut QuestieDB gibt (sourceItemId, requiredSourceItems), sofern man sie hat, benutzbar sind und die Quest offen ist
+					if not gotItem and not complete and SexyQuestHelperAPI and SexyQuestHelperAPI.SourceItems then
+						for _, itemID in ipairs(SexyQuestHelperAPI.SourceItems(id)) do
+							local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID)) or (GetItemCount and GetItemCount(itemID)) or 0
+							local usable = (C_Item and C_Item.GetItemSpell and C_Item.GetItemSpell(itemID)) or (GetItemSpell and GetItemSpell(itemID))
+							if have > 0 and usable then
+								local nm = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)) or (GetItemInfo and GetItemInfo(itemID)) or ("item:" .. itemID)
+								local ic = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(itemID)) or (GetItemIcon and GetItemIcon(itemID))
+								if debug then print("   Questgegenstand (QuestieDB): " .. tostring(nm)) end
+								out[#out + 1] = { name = nm, have = 0, need = 0, quest = title, questId = id, item = itemID, icon = ic }
+								break
+							end
 						end
 					end
 				end
@@ -197,7 +210,7 @@ end
 local frame = CreateFrame("Frame", "SexyQuestHelperTargets", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
 frame:SetSize(160, HEAD + 8)
 frame:SetPoint("CENTER", UIParent, "CENTER", 320, 0)
-frame:SetFrameStrata("MEDIUM")
+frame:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM)
 frame:Hide()
 ui.Backdrop(frame, ui.BG, ui.EDGE)
 
@@ -210,6 +223,7 @@ frame.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], ui.BAND[4] or 1)
 -- Text: Inter), die den eigenen Einstellungen und dem gemeinsamen Stil von SexyEditMode folgen. Nicht über ui.Text: dort wird die
 -- Schrift fest gesetzt, und eine fest gesetzte Schrift hat Vorrang vor dem Schriftobjekt (Änderungen kämen nicht an).
 frame.title = frame:CreateFontString(nil, "OVERLAY", "SexyQuestHelperTitle")
+if SexyEditModeUI and SexyEditModeUI.Style and SexyEditModeUI.Style.SpaceTitle then SexyEditModeUI.Style:SpaceTitle(frame.title) end
 frame.title:SetPoint("LEFT", frame.band, "LEFT", 8, 0)
 frame.title:SetTextColor(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3])
 frame.title:SetText(T("Quest-Aktionen", "Quest actions"))
@@ -225,10 +239,10 @@ frame.content:SetSize(1, 1)
 frame.scroll:SetScrollChild(frame.content)
 frame.track = frame:CreateTexture(nil, "ARTWORK")
 frame.track:SetWidth(4)
-frame.track:SetColorTexture(0.15, 0.12, 0.07, 1)
+frame.track:SetColorTexture(SexyEditModeUI.BAND[1], SexyEditModeUI.BAND[2], SexyEditModeUI.BAND[3], 1)
 frame.thumb = frame:CreateTexture(nil, "OVERLAY")
 frame.thumb:SetWidth(4)
-frame.thumb:SetColorTexture(0.42, 0.34, 0.15, 1)
+frame.thumb:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], 1)
 
 local function UpdateScroll()
 	local viewH, contentH = frame.scroll:GetHeight(), frame.content:GetHeight()
@@ -537,6 +551,7 @@ local function GetRow(i)
 	row.bg:SetPoint("TOPLEFT", row.face, "TOPLEFT", 1, -1)
 	row.bg:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -1, 1)
 	row.bg:SetColorTexture(ui.ROWBG[1], ui.ROWBG[2], ui.ROWBG[3], 1)
+	ui.Style:Surface(row.bg, "row")   -- Theme-Form der Fläche
 	row.skull = row:CreateTexture(nil, "ARTWORK")
 	row.skull:SetPoint("TOPLEFT", row.face, "TOPLEFT", 5, -5)
 	row.skull:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -5, 5)
@@ -546,6 +561,12 @@ local function GetRow(i)
 	row.icon:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -2, 2)
 	row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 	row.icon:Hide()
+	-- Abklingzeit eines Questgegenstands: Kreis über dem Symbol (UpdateCooldowns)
+	row.cd = CreateFrame("Cooldown", nil, row, "CooldownFrameTemplate")
+	row.cd:SetAllPoints(row.icon)
+	row.cd:SetDrawEdge(false)
+	row.cd:EnableMouse(false)
+	row.cd:SetFrameLevel(row:GetFrameLevel() + 3)
 	row.model = CreateFrame("PlayerModel", nil, row)
 	row.model:SetPoint("TOPLEFT", row.face, "TOPLEFT", 1, -1)
 	row.model:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -1, 1)
@@ -562,18 +583,18 @@ local function GetRow(i)
 	row.countBg:SetPoint("TOPLEFT", row.count, "TOPLEFT", -2, 1)
 	row.countBg:SetPoint("BOTTOMRIGHT", row.count, "BOTTOMRIGHT", 2, -1)
 	row.count:SetPoint("TOP", row, "BOTTOM", 0, -2)   -- Zähler mittig unter dem Symbol
-	row.count:SetTextColor(0.94, 0.75, 0.29)
+	row.count:SetTextColor(SexyEditModeUI.ACCENT[1], SexyEditModeUI.ACCENT[2], SexyEditModeUI.ACCENT[3])
 	-- Kompakt, nur das erste Monster je Quest: "+N" oben rechts = so viele weitere Monster sind eingeklappt
 	row.moreBg = row.over:CreateTexture(nil, "BACKGROUND")
-	row.moreBg:SetColorTexture(0.078, 0.157, 0.227, 0.9)
+	SexyEditModeUI.Style:Pill(row.moreBg, SexyEditModeUI.TONES.they)
 	row.more = row.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	row.more:SetPoint("TOPRIGHT", row.face, "TOPRIGHT", -2, -2)
 	-- Name des Monsters (nur in der Listenansicht des normalen Modus)
-	row.label = row.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
+	row.label = row.over:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	row.label:SetJustifyH("LEFT")
 	row.label:SetWordWrap(false)
 	row.label:Hide()
-	row.more:SetTextColor(0.53, 0.8, 1)
+	row.more:SetTextColor(SexyEditModeUI.TONES.they.fg[1], SexyEditModeUI.TONES.they.fg[2], SexyEditModeUI.TONES.they.fg[3])
 	row.moreBg:SetPoint("TOPLEFT", row.more, "TOPLEFT", -2, 1)
 	row.moreBg:SetPoint("BOTTOMRIGHT", row.more, "BOTTOMRIGHT", 2, -1)
 	row.more:Hide()
@@ -656,6 +677,7 @@ end)
 -- Nähe: Ein Monster gilt als nah, wenn sein Namensschild (Nameplate) da ist, also im Sichtbereich der Schilder (etwa 40 Meter,
 -- Feinde müssen Schilder anzeigen). Solange keins da ist, ist sein Symbol grau; sobald eins auftaucht, bunt.
 local near = {}
+local nearNew = { at = {}, last = {}, ready = false }   -- Aufblinken: [Name] = Zeitpunkt, an dem das Monster neu in die Nähe kam
 local function UpdateNear()
 	local on = Get("grayAway", true) and not editing
 	for _, row in ipairs(rows) do
@@ -709,6 +731,17 @@ local function ScanNear()
 	local changed = false
 	for k in pairs(seen) do if not near[k] then changed = true end end
 	for k in pairs(near) do if not seen[k] then changed = true end end
+	-- Neu in der Nähe: Monster, die beim letzten Durchlauf nicht da waren. Nicht beim ersten Durchlauf (alles wäre neu) und höchstens
+	-- einmal je 20 Sekunden und Monster (Namensschilder flackern am Rand der Reichweite).
+	local nowT = GetTime()
+	if nearNew.ready and Get("flashNew", true) then
+		for k in pairs(seen) do
+			if not near[k] and nowT - (nearNew.last[k] or -1e9) > 20 then
+				nearNew.at[k], nearNew.last[k] = nowT, nowT
+			end
+		end
+	end
+	nearNew.ready = true
 	near = seen
 	if changed then
 		UpdateNear()
@@ -729,14 +762,94 @@ local function Highlight()
 		local on = row:IsShown() and target ~= nil and row.mob == target and not row.itemID
 		local icon = frame.style and frame.style.icon
 		local size = icon and icon.size or 1
+		-- Listenansicht: der goldene Rahmen liegt um die ganze Zeile (Symbol, Name und Zähler), nicht nur um das Symbol
+		local wholeRow = on and row.label:IsShown()
+		if wholeRow then on = false end   -- das Symbol bekommt dann keinen eigenen dickeren Rand
 		local c = on and ui.GOLD or (icon and { icon.r, icon.g, icon.b } or ui.EDGE)
 		row.edge:SetColorTexture(c[1], c[2], c[3], (on or size > 0) and 1 or 0)
+		if not row.sel then
+			row.sel = {}
+			-- eigener Rahmen unter dem Text (row.over trägt Name und Zähler): nur er atmet, die Schrift bleibt ruhig
+			local host = CreateFrame("Frame", nil, row)
+			host:SetAllPoints()
+			host:SetFrameLevel(row:GetFrameLevel() + 4)
+			row.sel.host = host
+			for i, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
+				{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
+				local t = row.sel.host:CreateTexture(nil, "OVERLAY")
+				t:SetPoint(e[1])
+				t:SetPoint(e[2])
+				t:SetHeight(1); if not e[3] then t:SetHeight(0); t:SetWidth(1) end
+				row.sel[i] = t
+			end
+			-- goldene Fläche, die von links nach rechts ausläuft, und ein dünner Lichtstreifen links; beides atmet langsam
+			row.sel.fill = row.sel.host:CreateTexture(nil, "BACKGROUND", nil, 2)
+			row.sel.fill:SetAllPoints()
+			row.sel.bar = row.sel.host:CreateTexture(nil, "OVERLAY")
+			row.sel.bar:SetPoint("TOPLEFT")
+			row.sel.bar:SetPoint("BOTTOMLEFT")
+			row.sel.bar:SetWidth(3)
+			row.sel.anim = row.sel.host:CreateAnimationGroup()
+			row.sel.anim:SetLooping("BOUNCE")
+			local a = row.sel.anim:CreateAnimation("Alpha")
+			a:SetFromAlpha(1)
+			a:SetToAlpha(0.55)
+			a:SetDuration(1.1)
+			a:SetSmoothing("IN_OUT")
+		end
+		for _, t in ipairs(row.sel) do
+			t:SetColorTexture(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3], 0.85)
+			t:SetShown(wholeRow and true or false)
+		end
+		local fill, bar = row.sel.fill, row.sel.bar
+		fill:SetColorTexture(1, 1, 1, 1)
+		local g1, g2 = CreateColor(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3], 0.30), CreateColor(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3], 0.02)
+		if not pcall(fill.SetGradient, fill, "HORIZONTAL", g1, g2) and fill.SetGradientAlpha then
+			fill:SetGradientAlpha("HORIZONTAL", ui.GOLD[1], ui.GOLD[2], ui.GOLD[3], 0.30, ui.GOLD[1], ui.GOLD[2], ui.GOLD[3], 0.02)
+		end
+		bar:SetColorTexture(1, 0.9, 0.55, 1)
+		fill:SetShown(wholeRow and true or false)
+		bar:SetShown(wholeRow and true or false)
+		if wholeRow then
+			if not row.sel.anim:IsPlaying() then row.sel.anim:Play() end
+		elseif row.sel.anim:IsPlaying() then
+			row.sel.anim:Stop()
+		end
 		local inset = on and size + 1 or size
 		row.bg:ClearAllPoints()
 		row.bg:SetPoint("TOPLEFT", row.face, "TOPLEFT", inset, -inset)
 		row.bg:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", -inset, inset)
 	end
 end
+
+-- Neues Monster in der Nähe: seine Zeile leuchtet ein paar Sekunden auf (zwei weiche Pulse, die abklingen)
+local FLASH_SECONDS = 4
+local function FlashTick()
+	local now = GetTime()
+	for _, row in ipairs(rows) do
+		local t0 = row.mob and nearNew.at[row.mob]
+		local t = t0 and (now - t0) or nil
+		if t and row:IsShown() and not row.itemID and t < FLASH_SECONDS then
+			if not row.flash then
+				row.flash = row.over:CreateTexture(nil, "BACKGROUND", nil, 3)
+				row.flash:SetBlendMode("ADD")
+			end
+			local c = ui.GOLD
+			row.flash:SetColorTexture(c[1], c[2], c[3], 1)
+			row.flash:ClearAllPoints()
+			local target = row.label:IsShown() and row or row.face   -- Liste: ganze Zeile, kompakt: das Symbol
+			row.flash:SetAllPoints(target)
+			local p = t / FLASH_SECONDS
+			row.flash:SetAlpha(0.5 * math.abs(math.sin(p * math.pi * 3)) * (1 - p))
+			row.flash:Show()
+		elseif row.flash then
+			row.flash:Hide()
+		end
+	end
+end
+C_Timer.NewTicker(0.05, function()
+	if frame:IsShown() and next(nearNew.at) then FlashTick() end
+end)
 
 -- Makro eines Knopfs: Monster anvisieren, danach (einstellbar, standardmäßig aus) mit dem Totenkopf markieren.
 -- Markiert wird mit dem Slash-Befehl /tm (Blizzards eigener, sicherer Befehl): ein /script mit SetRaidTarget würde
@@ -745,13 +858,13 @@ local NL = string.char(10)
 -- aliveOnly: ist das gefundene Ziel tot ([dead] prüft das aktuelle Ziel), nochmal anvisieren (Wiederholen springt zum nächsten
 -- Monster gleichen Namens); bleibt am Ende nur ein Toter, wird die Auswahl aufgehoben. Markiert wird nur, wenn ein Ziel da ist.
 -- Ping von Blizzard auf den anvisierten Mob (Option "pingMark"): der Befehl des Clients (SLASH_PING1, je Sprache anders) mit
--- [@target]. Ohne Ziel sendet der Client nichts. Im Schlachtzug nur als Leiter oder Assistent. nil, wenn der Client den Befehl nicht kennt.
+-- [@target,harm,nodead]: nur wenn es ein lebendes, feindliches Ziel gibt (ohne harm pingte der Befehl bei "Mob nicht in der Nähe" ins Leere: "can't ping this"). Im Schlachtzug nur als Leiter oder Assistent. nil, wenn der Client den Befehl nicht kennt.
 local function PingLine()
 	if not Get("pingMark", true) then return nil end
 	local cmd = SLASH_PING1
 	if type(cmd) ~= "string" or not cmd:find("^/[^%s%c]+$") then return nil end
 	if IsInRaid() and not (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")) then return nil end
-	return cmd .. " [@target,nodead]"
+	return cmd .. " [@target,harm,nodead]"
 end
 
 local function MacroFor(name, mark, aliveOnly)
@@ -981,7 +1094,7 @@ function Apply()   -- die lokale Variable von oben
 	local size = Get("iconSize", 28)
 	local perRow = Get("perRow", 6)
 	local gap = Get("gap", 6)
-	local opacity = Get("opacity", ui.BG[4] or 0.96)
+	local opacity = Get("opacity", ui.BG[4] or 1)
 	local showCount = Get("showCount", true)
 	local cc = Get("countColor", nil) or { r = 0.94, g = 0.75, b = 0.29 }
 	-- Gemeinsamer Stil von SexyEditMode (Haken bei SexyQuestHelper): Fensterrahmen, Hintergrund, Deckkraft und Icon-Rahmen
@@ -998,6 +1111,7 @@ function Apply()   -- die lokale Variable von oben
 	local bg, edge = st and st.bg or ui.BG, st and st.borderColor or ui.EDGE
 	frame:SetBackdropColor(bg[1], bg[2], bg[3], opacity)
 	frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
+	SEM.Style:Window(frame, st ~= nil)
 	frame.band:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], opacity)
 
 	-- Kompakter Modus: nur die Symbole rücken zusammen (enge Abstände, der Zähler sitzt im Symbol); Kopfzeile und Questnamen
@@ -1081,7 +1195,7 @@ function Apply()   -- die lokale Variable von oben
 	-- Breite der Liste (ohne feste Breite): breitester Name und Zähler
 	local maxNameW, maxCountW = 0, 0
 	if listMode then
-		local probe = frame.measure or frame.content:CreateFontString(nil, "OVERLAY", "SexyQuestHelperText")
+		local probe = frame.measure or frame.content:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 		frame.measure = probe
 		probe:Hide()
 		local probeCount = frame.measureCount or frame.content:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
@@ -1098,7 +1212,7 @@ function Apply()   -- die lokale Variable von oben
 			end
 		end
 	end
-	local listW = math.ceil(2 * PAD + size + 6 + maxNameW + (maxCountW > 0 and (8 + maxCountW) or 0))
+	local listW = math.ceil(2 * PAD + size + 6 + maxNameW + (maxCountW > 0 and (16 + maxCountW) or 0))
 	local rowW = (fixedW > 0 and fixedW or math.max(listW, hide and 0 or 160)) - 2 * PAD
 	local ids = Ids()
 	local mark = Get("markSkull", true)
@@ -1149,17 +1263,17 @@ function Apply()   -- die lokale Variable von oben
 				h.distBg = h:CreateTexture(nil, "ARTWORK")
 				h.distBg:SetHeight(16)
 				h.distBg:SetPoint("RIGHT", h, "RIGHT", -6, 0)
-				h.distBg:SetColorTexture(0.078, 0.157, 0.227, 1)
+				SexyEditModeUI.Style:Pill(h.distBg, SexyEditModeUI.TONES.they)
 				h.distText = h:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 				h.distText:SetPoint("CENTER", h.distBg, "CENTER")
-				h.distText:SetTextColor(0.53, 0.8, 1)
+				h.distText:SetTextColor(SexyEditModeUI.TONES.they.fg[1], SexyEditModeUI.TONES.they.fg[2], SexyEditModeUI.TONES.they.fg[3])
 				frame.heads[heads] = h
 			end
 			local tone = TONES[(heads - 1) % #TONES + 1]
 			h:ClearAllPoints()
 			h:SetPoint("TOPLEFT", frame.content, "TOPLEFT", 4, -y)
 			h.bg:SetColorTexture(ui.BAND[1], ui.BAND[2], ui.BAND[3], opacity)
-			h.pill:SetColorTexture(tone.bg[1], tone.bg[2], tone.bg[3], 1)
+			SexyEditModeUI.Style:Pill(h.pill, tone)
 			h.label:SetTextColor(tone.fg[1], tone.fg[2], tone.fg[3])
 			h.label:SetText(sec.title)
 			local dist = Get("showDist", true) and sec.questId and distOf[sec.questId]
@@ -1197,7 +1311,7 @@ function Apply()   -- die lokale Variable von oben
 					row.face:SetSize(size, size)
 					row.label:ClearAllPoints()
 					row.label:SetPoint("LEFT", row.face, "RIGHT", 6, 0)
-					row.label:SetPoint("RIGHT", row, "RIGHT", -((showCount and g.need > 0) and (maxCountW + 8) or 0), 0)
+					row.label:SetPoint("RIGHT", row, "RIGHT", -((showCount and g.need > 0) and (maxCountW + 16) or 0), 0)
 					row.label:SetText(g.name or "")
 					row.label:Show()
 				else
@@ -1213,7 +1327,7 @@ function Apply()   -- die lokale Variable von oben
 				if compact then
 					row.count:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -3, 3)
 				elseif listMode then
-					row.count:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+					row.count:SetPoint("RIGHT", row, "RIGHT", -8, 0)   -- Abstand zum Rand (und zum Auswahlrahmen)
 				else
 					row.count:SetPoint("TOP", row, "BOTTOM", 0, -2)
 				end
@@ -1253,6 +1367,7 @@ function Apply()   -- die lokale Variable von oben
 		y = y + SEC_GAP
 	end
 	for i = used + 1, #rows do rows[i]:Hide() end
+	if frame.UpdateCooldowns then frame.UpdateCooldowns() end
 	for i = heads + 1, #frame.heads do frame.heads[i]:Hide() end
 	UpdateNear()
 	Highlight()
@@ -1358,6 +1473,9 @@ end
 RebuildSoon = Soon
 SexyQuestHelperAPI = SexyQuestHelperAPI or {}
 SexyQuestHelperAPI.ApplyTargets = function() Apply() end   -- gemeinsamer Stil geändert (SexyQuestHelper.lua)
+-- Quest-Aktionen ein- oder ausschalten (Ersteinrichtung, SexyQuestHelper.lua)
+SexyQuestHelperAPI.TargetsEnabled = function() return Get("enabled", true) and true or false end
+SexyQuestHelperAPI.SetTargetsEnabled = function(v) Cfg().enabled = v and true or false; Apply() end
 -- Für SexyQuestHelper.lua: Quest aus- oder eingeblendet, das Fenster neu aufbauen
 if SexyQuestHelperAPI then SexyQuestHelperAPI.RefreshTargets = Soon end
 
@@ -1396,13 +1514,40 @@ SlashCmdList["SQHTARGETS"] = function()
 		.. ", " .. (frame:IsShown() and "sichtbar" or "versteckt") .. ", " .. #rows .. " Symbole, Kampf=" .. tostring(InCombatLockdown()))
 end
 
+-- Abklingzeit der Questgegenstände: je sichtbarer Gegenstandszeile ein Kreis mit Restzeit (nur neu setzen, wenn sie sich ändert)
+function frame.UpdateCooldowns()
+	for _, row in ipairs(rows) do
+		if row.cd then
+			local id = row:IsShown() and row.itemID or nil
+			local start, duration = 0, 0
+			if id then
+				if C_Item and C_Item.GetItemCooldown then start, duration = C_Item.GetItemCooldown(id)
+				elseif GetItemCooldown then start, duration = GetItemCooldown(id) end
+			end
+			start, duration = tonumber(start) or 0, tonumber(duration) or 0
+			if duration > 1.5 and start > 0 then
+				if row.cdStart ~= start or row.cdDuration ~= duration then
+					row.cdStart, row.cdDuration = start, duration
+					row.cd:SetCooldown(start, duration)
+				end
+			elseif row.cdDuration then
+				row.cdStart, row.cdDuration = nil, nil
+				row.cd:Clear()
+			end
+		end
+	end
+end
+
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "QUEST_LOG_UPDATE",
-	"QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE" }) do
+	"QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE",
+	"BAG_UPDATE_COOLDOWN", "SPELL_UPDATE_COOLDOWN" }) do
 	ev:RegisterEvent(e)
 end
 ev:SetScript("OnEvent", function(_, event)
-	if event == "PLAYER_TARGET_CHANGED" then
+	if event == "BAG_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_COOLDOWN" then
+		frame.UpdateCooldowns()
+	elseif event == "PLAYER_TARGET_CHANGED" then
 		Learn("target")
 		UnitStill("target")
 		Highlight()
@@ -1494,7 +1639,7 @@ ev:SetScript("OnEvent", function(_, event)
 				{ type = "divider", name = T("Farben und Hintergrund", "Colors and background") },
 				{ type = "slider", name = T("Deckkraft des Fensters", "Window opacity"), min = 30, max = 100, step = 2,
 					hidden = SEM.StyleHidden and SEM:StyleHidden("SexyQuestHelper") or nil,
-					get = function() return math.floor(Get("opacity", ui.BG[4] or 0.96) * 100 + 0.5) end,
+					get = function() return math.floor(Get("opacity", ui.BG[4] or 1) * 100 + 0.5) end,
 					set = function(v) Cfg().opacity = v / 100; Apply() end,
 					format = function(v) return v .. " %" end },
 				{ type = "color", name = T("Farbe des Zählers", "Counter color"),
@@ -1518,6 +1663,9 @@ ev:SetScript("OnEvent", function(_, event)
 					},
 					get = function() return Get("instance", "show") end,
 					set = function(v) Cfg().instance = v; Apply() end },
+				{ type = "check", name = T("Aufleuchten, wenn ein Monster neu in die Nähe kommt", "Glow when a mob comes nearby"),
+					get = function() return Get("flashNew", true) end,
+					set = function(v) Cfg().flashNew = v and true or false end },
 				{ type = "check", name = T("Nur lebende Monster anvisieren", "Only target living mobs"),
 					get = function() return Get("aliveOnly", true) end,
 					set = function(v) Cfg().aliveOnly = v and true or false; Apply() end },

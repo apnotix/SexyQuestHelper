@@ -20,6 +20,10 @@ lib\LibSharedMedia-3.0\LibSharedMedia-3.0.lua
 
 SexyQuestHelper.lua
 QuestNotes.lua
+Session.lua
+QuestLedger.lua
+Cleanup.lua
+WorldArrow.lua
 BossDisplays.lua
 QuestTargets.lua
 Minimap.lua

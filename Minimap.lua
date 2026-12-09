@@ -42,6 +42,8 @@ f:SetScript("OnEvent", function(self)
         OnClick = function(_, button)
             if button == "RightButton" then
                 ToggleEditMode()
+            elseif IsShiftKeyDown() and _G.SexyQuestHelperAPI and _G.SexyQuestHelperAPI.ToggleLedger then
+                _G.SexyQuestHelperAPI.ToggleLedger()   -- Quest-Ledger (QuestLedger.lua)
             else
                 LibStub("SexyEditMode-1.0"):OpenHub("SexyQuestHelper")
             end
@@ -51,6 +53,14 @@ f:SetScript("OnEvent", function(self)
             tip:AddLine("SexyQuestHelper")
             tip:AddLine(DE and "Linksklick: Einstellungen" or "Left click: settings", 1, 1, 1)
             tip:AddLine(DE and "Rechtsklick: Fenster verschieben" or "Right click: move windows", 1, 1, 1)
+            tip:AddLine(DE and "Umschalt-Klick: Quest-Ledger" or "Shift-click: quest ledger", 1, 1, 1)
+            -- Sitzungs-Statistik (Session.lua)
+            local api = _G.SexyQuestHelperAPI
+            if api and api.SessionLines then
+                tip:AddLine(" ")
+                tip:AddLine(DE and "Sitzung" or "Session", 0.91, 0.76, 0.42)
+                for _, l in ipairs(api.SessionLines()) do tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1) end
+            end
         end,
     })
     if obj and not icon:IsRegistered("SexyQuestHelper") then icon:Register("SexyQuestHelper", obj, s) end
