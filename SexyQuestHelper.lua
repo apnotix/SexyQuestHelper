@@ -1870,7 +1870,8 @@ end
 local function CreateUI()
 	local f = CreateFrame("Frame", "SexyQuestHelperFrame", UIParent, "BackdropTemplate")
 	f:SetSize(WIDTH, 60)
-	f:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM, z. B. Daylight UI)
+	f:SetFrameStrata("MEDIUM")   -- wie Daylight UI auf MEDIUM, aber mit hohem Frame-Level darüber (sonst läge es hinter dessen Einheiten- und Aktionsleisten)
+	f:SetFrameLevel(100)
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
 	f:EnableMouse(true)
@@ -2490,7 +2491,7 @@ end
 -- Zeigt die Ziele einer Quest in der Zeile row ab dem Abstand top (Pixel von oben) und gibt die belegte Höhe zurück.
 -- Der Zieltext hat eine feste Breite (bis vor das Etikett) und bricht um, statt über den Fensterrand zu laufen.
 -- seg = true ("Quests in der Nähe"): Zahl ohne Etikett und eine segmentierte Leiste (du und die Mitspieler) wie in der niedrigen Ansicht
-local function RenderGoals(row, goals, top, strike, seg)
+local function RenderGoals(row, goals, top, strike, seg, ownCol, ownName)
 	local y = top
 	for j, goal in ipairs(goals) do
 		local g = GetGoal(row, j)
@@ -2601,9 +2602,10 @@ local function RenderGoals(row, goals, top, strike, seg)
 				g.bar:Hide()
 				if bars then
 					-- eine Leiste mit einem Segment je Spieler unter dem Ziel, vom Symbol bis zum rechten Rand; Mitspieler nur in normalen Gruppen
-					MV.MiniSegments(g, 10, goal.done and 1 or (goal.frac or 0), (not (IsInRaid and IsInRaid())) and goal.mates or nil)
-				elseif g.segs then
-					for i = 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end
+					MV.MiniSegments(g, 10, goal.done and 1 or (goal.frac or 0), (not (IsInRaid and IsInRaid())) and goal.mates or nil, ownCol, 8, 1,
+						{ title = goal.name, ownName = ownName, ownText = goal.count })   -- 8 vom rechten Rand wie die Zahl, 1 von unten
+				else
+					MV.HideSegs(g)
 				end
 			else
 				g.barBg:SetShown(bars)
@@ -2618,7 +2620,7 @@ local function RenderGoals(row, goals, top, strike, seg)
 			HidePill(g.pill)
 			g.barBg:Hide()
 			g.bar:Hide()
-			if g.segs then for i = 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end end
+			MV.HideSegs(g)
 		end
 
 		g:Show()
@@ -2639,9 +2641,9 @@ local function BuildHelp()
 	local entries, parts = {}, {}
 	if testMode then
 		entries[#entries + 1] = { kind = "header", name = "Testmate", count = 2 }
-		entries[#entries + 1] = { kind = "quest", title = T("Beispiel-Quest", "Sample quest"), pct = 60,
+		entries[#entries + 1] = { kind = "quest", member = "Testmate", title = T("Beispiel-Quest", "Sample quest"), pct = 60,
 			objs = { T("Wölfe getötet: 5/8", "Wolves slain: 5/8"), T("Fell: 1/1", "Pelt: 1/1") } }
-		entries[#entries + 1] = { kind = "quest", title = T("Noch eine Quest", "Another quest"), pct = 100, ready = true,
+		entries[#entries + 1] = { kind = "quest", member = "Testmate", title = T("Noch eine Quest", "Another quest"), pct = 100, ready = true,
 			objs = { T("Beutel gefunden: 1/1", "Pouch found: 1/1") } }
 		return entries, "test"
 	end
@@ -2669,7 +2671,7 @@ local function BuildHelp()
 				for _, id in ipairs(quests) do
 					local p = progressBy[name] and progressBy[name][id]
 					entries[#entries + 1] = { kind = "quest", id = id, pct = p and p.pct, ready = p and p.ready,
-						objs = MV.Details(name, id) }
+						objs = MV.Details(name, id), member = name }
 				end
 				parts[#parts + 1] = name .. ":" .. table.concat(quests, ",")
 			end
@@ -2859,7 +2861,7 @@ local function ConfigureHelpRow(row, e, goals)
 		end
 
 		local top = math.max(HELP_ROW_H, math.ceil(row.fs:GetStringHeight()) + 12)
-		local gh = RenderGoals(row, goals or {}, top - 2)
+		local gh = RenderGoals(row, goals or {}, top - 2, nil, true, e.member and { ClassColor(e.member) } or nil, e.member)   -- wie in "Quests in der Nähe": Segmentleiste in der Klassenfarbe des Mitspielers
 		return gh > 0 and (top + 4 + gh + 4) or top
 	else
 		row.fs:SetFontObject("SexyQuestHelperSmall")
@@ -2878,7 +2880,8 @@ end
 local function CreateHelpUI()
 	local f = CreateFrame("Frame", "SexyQuestHelperHelpFrame", UIParent, "BackdropTemplate")
 	f:SetSize(WIDTH, 60)
-	f:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM, z. B. Daylight UI)
+	f:SetFrameStrata("MEDIUM")   -- wie Daylight UI auf MEDIUM, aber mit hohem Frame-Level darüber (sonst läge es hinter dessen Einheiten- und Aktionsleisten)
+	f:SetFrameLevel(100)
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
 	f:EnableMouse(true)
@@ -4928,13 +4931,26 @@ function MV.Fraction(text, state)
 	if state == "none" then return 0, true end
 	return 0, false   -- "?" und alles andere: unbekannt
 end
-function MV.MiniSegments(row, left, own, mates)
+-- ownCol: Farbe des ersten Segments (Standard Gold = du; in "Mitspielern helfen" die Klassenfarbe des Mitspielers); right: Abstand zum rechten Rand;
+-- bottom: Abstand zur Unterkante
+-- info = { title, ownName, ownText }: Name des ersten Spielers (Standard du) und sein Stand für den Tooltip, der bei der Maus über der Leiste alle Spieler mit ihrem Stand zeigt
+-- Klassenfarbe für Segmente: etwas dunkler und satter (Potenz 1,4), Weiß bleibt Weiß; so wird z. B. der Krieger braun statt hellbeige
+function MV.SegTone(r, g, b)
+	return r ^ 1.4, g ^ 1.4, b ^ 1.4
+end
+function MV.OwnClassColor()
+	local _, class = UnitClass("player")
+	local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+	return c and { c.r, c.g, c.b } or SexyEditModeUI.GOLD
+end
+
+function MV.MiniSegments(row, left, own, mates, ownCol, right, bottom, info)
 	row.segs = row.segs or {}
 	local n = 1 + (mates and #mates or 0)
-	local total = row:GetWidth() - left
+	local total = row:GetWidth() - left - (right or 0)
 	local gap = 3
 	local segW = math.max(4, (total - gap * (n - 1)) / n)
-	local g = SexyEditModeUI.GOLD
+	local g = ownCol or MV.OwnClassColor()   -- du in deiner Klassenfarbe
 	for i = 1, n do
 		local sg = row.segs[i]
 		if not sg then
@@ -4948,18 +4964,63 @@ function MV.MiniSegments(row, left, own, mates)
 			r, gg, b = ClassColor(m.name)
 		end
 		sg.bg:ClearAllPoints()
-		sg.bg:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", left + (i - 1) * (segW + gap), 3)
+		sg.bg:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", left + (i - 1) * (segW + gap), bottom or 3)
 		sg.bg:SetSize(segW, MV.SEG_H)
 		sg.bg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], known and 1 or 0.45)
 		sg.fill:ClearAllPoints()
 		sg.fill:SetPoint("BOTTOMLEFT", sg.bg, "BOTTOMLEFT")
 		sg.fill:SetHeight(MV.SEG_H)
 		sg.fill:SetWidth(math.max(0.001, segW * frac))
-		sg.fill:SetColorTexture(r, gg, b, 1)
+		local tr, tg, tb = MV.SegTone(r, gg, b)
+		sg.fill:SetColorTexture(tr, tg, tb, 1)
 		sg.fill:SetShown(frac > 0)
 		sg.bg:Show()
 	end
 	for i = n + 1, #row.segs do row.segs[i].bg:Hide(); row.segs[i].fill:Hide() end
+	-- Tooltip über der Leiste: nur Bewegung der Maus, Klicks gehen an die Zeile durch
+	local hit = row.segHit
+	if not hit and CreateFrame then
+		hit = CreateFrame("Frame", nil, row)
+		hit.row = row
+		if hit.SetMouseClickEnabled and hit.SetMouseMotionEnabled then
+			hit:EnableMouse(true)
+			hit:SetMouseClickEnabled(false)
+			hit:SetMouseMotionEnabled(true)
+			hit:SetScript("OnEnter", MV.SegTip)
+			hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		else
+			hit.noMouse = true
+		end
+		row.segHit = hit
+	end
+	row.segInfo = info and { title = info.title, ownName = info.ownName, ownText = info.ownText, ownCol = g, mates = mates } or nil
+	if hit then
+		hit:ClearAllPoints()
+		hit:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", left, (bottom or 3) - 2)
+		hit:SetSize(math.max(1, total), MV.SEG_H + 4)
+		hit:SetShown(not hit.noMouse and row.segInfo ~= nil)
+	end
+end
+
+function MV.SegTip(self)
+	local info = self.row and self.row.segInfo
+	if not info then return end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	if info.title and info.title ~= "" then GameTooltip:AddLine(info.title, 1, 0.82, 0.3, true) end
+	local c = info.ownCol or SexyEditModeUI.GOLD
+	GameTooltip:AddDoubleLine(info.ownName or UnitName("player") or T("Du", "You"), info.ownText or "", c[1], c[2], c[3], 0.9, 0.87, 0.78)
+	for _, m in ipairs(info.mates or {}) do
+		local r, g, b = ClassColor(m.name)
+		GameTooltip:AddDoubleLine(m.name, m.text or "?", r, g, b, 0.9, 0.87, 0.78)
+	end
+	GameTooltip:Show()
+end
+
+-- Leiste und Tooltip einer Zeile ausblenden
+function MV.HideSegs(row)
+	if row.segs then for i = 1, #row.segs do row.segs[i].bg:Hide(); row.segs[i].fill:Hide() end end
+	if row.segHit then row.segHit:Hide() end
+	row.segInfo = nil
 end
 
 -- custom: fertige Zeilenliste statt der Zeilen aus den Quests (z. B. für "Mitspielern helfen": Mitspieler und ihre Quests)
@@ -5170,9 +5231,10 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			end
 			if e.done then own = 1 end
 			-- Mitspieler-Segmente nur in normalen Gruppen: im Raid wären es zu viele schmale Segmente, dort bleibt nur dein eigenes
-			MV.MiniSegments(row, ix, own, (cfg.nearMates and not (IsInRaid and IsInRaid())) and e.mates or nil)
-		elseif row.segs then
-			for i = 1, #row.segs do row.segs[i].bg:Hide(); row.segs[i].fill:Hide() end
+			MV.MiniSegments(row, ix, own, (cfg.nearMates and not (IsInRaid and IsInRaid())) and e.mates or nil, nil, nil, nil,
+				{ title = row.name:GetText(), ownText = row.num:GetText() })
+		else
+			MV.HideSegs(row)
 		end
 		if strikeName then
 			row.strike:ClearAllPoints()
@@ -5593,7 +5655,8 @@ end
 local function CreateNearUI()
 	local f = CreateFrame("Frame", "SexyQuestHelperNearFrame", UIParent, "BackdropTemplate")
 	f:SetSize(WIDTH, 60)
-	f:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM, z. B. Daylight UI)
+	f:SetFrameStrata("MEDIUM")   -- wie Daylight UI auf MEDIUM, aber mit hohem Frame-Level darüber (sonst läge es hinter dessen Einheiten- und Aktionsleisten)
+	f:SetFrameLevel(100)
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
 	f:EnableMouse(true)
@@ -6318,6 +6381,22 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 			print("|cffe8c26aSexyQuestHelper|r " .. T("wieder eingeblendet: ", "shown again: ") .. QuestName(id))
 		else
 			print("|cffe8c26aSexyQuestHelper|r " .. T("Diese Quest ist nicht ausgeblendet.", "This quest is not hidden."))
+		end
+		return
+	end
+	if arg == "helpdebug" then   -- Diagnose: "Mitspielern helfen": Rohdaten der Mitspieler und die daraus gebauten Ziele
+		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+		local entries = BuildHelp()
+		for _, e in ipairs(entries) do
+			if e.kind == "header" then
+				say(("Mitspieler %s (%s Quests)"):format(tostring(e.name), tostring(e.count)))
+			elseif e.kind == "quest" then
+				say(("  Quest %s [%s]: ready=%s pct=%s"):format(tostring(QuestName(e.id) or e.title), tostring(e.id), tostring(e.ready), tostring(e.pct)))
+				for j, t in ipairs(e.objs or {}) do say(("    Ziel %d roh: %s"):format(j, tostring(t))) end
+				for j, g in ipairs(HelpGoals(e)) do
+					say(("    Ziel %d gebaut: name=%s count=%s done=%s frac=%s"):format(j, tostring(g.name), tostring(g.count), tostring(g.done), tostring(g.frac)))
+				end
+			end
 		end
 		return
 	end

@@ -1,7 +1,11 @@
 # Changelog
 
 ## 1.0.38
-- The windows (comparison, quests nearby, help your group, quest actions) lie on the frame strata HIGH, above the unit and action bars of other addons (MEDIUM, e.g. Daylight UI), instead of MEDIUM.
+- New diagnostic `/sqh helpdebug`: prints for "Help your group" the raw data of every member's quests (ready, percent, goal texts) and the goals built from them.
+- Segmented bars: your own segment has your class color (white for a priest) instead of gold, and all class colors are a bit darker and richer (warrior brown instead of light beige).
+- Quests nearby and Help your group: hovering the segmented bar of a goal shows a tooltip with every player and their count (you first, group members in their class color, "?" when unknown). Clicks pass through to the row.
+- Quests nearby, big view: the segmented bar sits a bit lower and ends at the same right margin as the number (it ran to the edge before). "Help your group" has the same look now: plain number at the right, below each goal the segmented bar in the class color of the member (before: pill and thin bar).
+- The windows (comparison, quests nearby, help your group, quest actions) lie on the frame strata MEDIUM like Daylight UI, with a high frame level (100) so they are above its unit and action bars.
 - "Quests nearby", big view: the goal icon is one text line high (14 px) and ends above the segmented bar; before it was up to 18 px and reached into the bar.
 - Works with the map addon UnrealWorld: the areas are drawn through UnrealWorld's layer interface (`UnrealWorldAPI.RegisterLayer`) at its map positions, with the same highlight, tooltip and click as on the normal world map. Without UnrealWorld nothing changes.
 - "Quests nearby", big view: the number at the right has no pill (only the tone color) and the thin bar below each goal is the segmented bar of the low view (you in gold, group members in their class color, from the icon to the right edge; members only in normal groups). The pills of the group members are gone there. "Help your group" keeps its pills and bars.

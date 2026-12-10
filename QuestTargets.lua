@@ -210,7 +210,8 @@ end
 local frame = CreateFrame("Frame", "SexyQuestHelperTargets", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
 frame:SetSize(160, HEAD + 8)
 frame:SetPoint("CENTER", UIParent, "CENTER", 320, 0)
-frame:SetFrameStrata("HIGH")   -- über den Einheiten- und Aktionsleisten anderer Addons (MEDIUM)
+frame:SetFrameStrata("MEDIUM")   -- wie Daylight UI auf MEDIUM, aber mit hohem Frame-Level darüber (sonst läge es hinter dessen Einheiten- und Aktionsleisten)
+frame:SetFrameLevel(100)
 frame:Hide()
 ui.Backdrop(frame, ui.BG, ui.EDGE)
 
