@@ -5,6 +5,18 @@ if not (SEM and SEM.RegisterNews) then return end
 
 SEM:RegisterNews("SexyQuestHelper", {
 	color = { 0.42, 0.71, 1 },
+	{ v = "1.0.40",
+		{ "Spieler in der Leiste", "In Quests in der Nähe zeigt eine Leiste unter jedem Ziel einen Abschnitt je Spieler: du in deiner Klassenfarbe, Mitspieler in ihrer. Fährst du darüber, nennt ein Tooltip jeden Spieler mit seinem Stand. Die Zahl steht ohne Etikett. Im Raid zeigt die Leiste nur dich.",
+		  "Players in the bar", "In Quests nearby a bar under each goal shows one segment per player: you in your class color, group members in theirs. Hover it for a tooltip with every player and their count. The number has no pill. In a raid the bar shows only you." },
+		{ "Mitspielern helfen", "Das Fenster hat dasselbe Design: Zahl ohne Etikett, darunter die Leiste in der Klassenfarbe des Mitspielers.",
+		  "Help your group", "The window has the same look: number without a pill, below it the bar in the class color of the member." },
+		{ "Gebiete", "Orte schon erledigter Ziele erscheinen nicht mehr. Ist die Quest erfüllt oder abgegeben, verschwindet die Fläche sofort. Das Gebiet unter der Maus leuchtet deutlicher.",
+		  "Areas", "Places of goals you have already finished are no longer shown. When the quest is finished or turned in the area disappears at once. The area under the mouse lights up more clearly." },
+		{ "UnrealWorld", "Mit der Karte UnrealWorld werden die Gebiete über deren Schnittstelle gezeichnet, mit Hervorhebung, Tooltip und Klick.",
+		  "UnrealWorld", "With the map addon UnrealWorld the areas are drawn through its interface, with highlight, tooltip and click." },
+		{ "Nicht mehr verdeckt", "Die Fenster liegen wie bei Daylight UI auf MEDIUM mit hohem Frame-Level und nicht mehr hinter den Gruppen- und Aktionsleisten.",
+		  "No longer covered", "The windows lie on MEDIUM like Daylight UI with a high frame level and no longer behind the group and action bars." },
+	},
 	{ v = "1.0.38",
 		{ "Ersteinrichtung", "Beim ersten Start öffnet sich ein Fenster mit Kacheln: jedes Fenster mit seiner Vorschau zum Ein- und Ausschalten, dazu die Markierungen in der Welt (beides, Questgeber, Gebiet, aus). Mit /sem setup SexyQuestHelper öffnest du es wieder.",
 		  "First-time setup", "At the first start a window with tiles opens: every window with its preview to switch on and off, plus the markers in the world (both, quest giver, area, off). /sem setup SexyQuestHelper opens it again." },
