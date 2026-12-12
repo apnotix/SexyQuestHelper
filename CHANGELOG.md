@@ -1,6 +1,15 @@
 # Changelog
 
 ## 1.0.38
+- The previews of "Quests nearby" and "Help your group" in the settings show the new layout: number without a pill and a segmented bar with one segment per player in class colors (in Help your group in the member's class color)
+- The tooltip of the segmented bar (Quests nearby, Help your group) shows the class icon in front of every player name
+- Quest actions: the tooltip of a mob shows the key of its quest ("Key: Ctrl + F1"), your own one from the settings and the one from the game's key bindings
+- Quest actions: the five hotkeys are also in the game's key bindings now (Options > Key Bindings > AddOns > SexyQuestHelper, new `Bindings.xml` in the addon folder, not listed in the .toc): the game stores and keeps them itself. The own key is renewed after the loading screen, a talent switch and when the bindings are loaded (it could be lost when another addon or the game rebuilt the bindings). New file: needs a full restart of the game
+- `SetPropagateMouseClicks()` is not called any more once the game reports it as blocked (it is blocked on this client even outside of combat, so waiting for the end of the fight did not help); the blocked call is noted in the saved settings
+- Fix: a group member's goal with two counters in its text ("20/20 Zukk'ash Carapace: 19/20") showed the first one (20/20, full bar) although the member had 19/20; the trailing counter (the game's own) counts now. Your own count is sent from the quest log numbers (have/need) instead of being read from the text
+- `/sqh helpdebug` now always prints something: channel, your zone and for every group member whether they have the addon, version, zone, quest IDs, percent, goal texts and how long ago their goals arrived, plus the segments of "Quests nearby" (before, it printed nothing when the window had no entries)
+- Fix (possible cause of a wrong count of a group member): the progress is also sent when only a goal counter changed and the percent stayed the same (e.g. 3/120 instead of 2/120); before, such a change was skipped and the others kept the old counter
+- Fix: "ADDON_ACTION_BLOCKED ... SetPropagateMouseClicks()" (73 times in one session): the call is blocked in combat, now it is remembered and done after the fight (item chips and goal icon tooltips)
 - New diagnostic `/sqh helpdebug`: prints for "Help your group" the raw data of every member's quests (ready, percent, goal texts) and the goals built from them.
 - Segmented bars: your own segment has your class color (white for a priest) instead of gold, and all class colors are a bit darker and richer (warrior brown instead of light beige).
 - Quests nearby and Help your group: hovering the segmented bar of a goal shows a tooltip with every player and their count (you first, group members in their class color, "?" when unknown). Clicks pass through to the row.

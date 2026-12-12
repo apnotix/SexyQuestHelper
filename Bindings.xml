@@ -1,0 +1,7 @@
+<Bindings>
+  <Binding name="CLICK SexyQuestHelperHot1:LeftButton" header="SEXYQUESTHELPER" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
+  <Binding name="CLICK SexyQuestHelperHot2:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
+  <Binding name="CLICK SexyQuestHelperHot3:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
+  <Binding name="CLICK SexyQuestHelperHot4:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
+  <Binding name="CLICK SexyQuestHelperHot5:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
+</Bindings>

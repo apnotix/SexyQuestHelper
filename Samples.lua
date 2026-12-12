@@ -297,8 +297,55 @@ local function LayoutChips(owner, list, right, top)
 	return n > 0 and (cx - 3) or 0
 end
 
+-- Segmentleiste unter einem Ziel (wie MV.MiniSegments in SexyQuestHelper.lua): ein Segment je Spieler, du zuerst in deiner Klassenfarbe
+-- (ownCol, in "Mitspielern helfen" die des Mitspielers), dann die Mitspieler in ihren Klassenfarben; Farben etwas dunkler und satter (Potenz 1,4)
+local SEG_H = 6
+local function SegTone(r, g, b) return r ^ 1.4, g ^ 1.4, b ^ 1.4 end
+local function SegFraction(text, state)
+	local a, b = tostring(text or ""):match("^(%d+)/(%d+)$")
+	if a and tonumber(b) > 0 then return math.min(1, tonumber(a) / tonumber(b)), true end
+	if state == "done" then return 1, true end
+	if state == "none" then return 0, true end
+	return 0, false
+end
+local function SegBar(g, left, own, mates, ownCol, right, bottom)
+	g.segs = g.segs or {}
+	local n = 1 + (mates and #mates or 0)
+	local total = g:GetWidth() - left - right
+	local gap = 3
+	local segW = math.max(4, (total - gap * (n - 1)) / n)
+	for i = 1, n do
+		local sg = g.segs[i]
+		if not sg then
+			sg = { bg = g:CreateTexture(nil, "ARTWORK"), fill = g:CreateTexture(nil, "OVERLAY") }
+			g.segs[i] = sg
+		end
+		local frac, known, col = own, true, ownCol
+		if i > 1 then
+			local m = mates[i - 1]
+			frac, known = SegFraction(m.text, m.state)
+			local cc = m.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.class]
+			col = cc and { cc.r, cc.g, cc.b } or { 1, 1, 1 }
+		end
+		sg.bg:ClearAllPoints()
+		sg.bg:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", left + (i - 1) * (segW + gap), bottom)
+		sg.bg:SetSize(segW, SEG_H)
+		sg.bg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], known and 1 or 0.45)
+		sg.fill:ClearAllPoints()
+		sg.fill:SetPoint("BOTTOMLEFT", sg.bg, "BOTTOMLEFT")
+		sg.fill:SetHeight(SEG_H)
+		sg.fill:SetWidth(math.max(0.001, segW * frac))
+		local tr, tg, tb = SegTone(col[1], col[2], col[3])
+		sg.fill:SetColorTexture(tr, tg, tb, 1)
+		sg.fill:SetShown(frac > 0)
+		sg.bg:Show()
+	end
+	for i = n + 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end
+end
+
 -- Ziele einer Quest ab dem Abstand top; liefert die belegte Höhe. goal = { name, count, frac, done, mates }
-local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike)
+-- seg = true ("Quests in der Nähe", "Mitspielern helfen"): Zahl ohne Etikett und eine Segmentleiste mit einem Segment je Spieler (ownCol: Farbe des ersten)
+local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike, seg, ownCol)
 	local y = top
 	for j, goal in ipairs(goals) do
 		local g = row.goals[j]
@@ -327,10 +374,10 @@ local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike)
 		end
 		local counts = goal.count and cfg.showCounts ~= false
 		local own = counts and (38 + 4) or 0
-		local cw = LayoutChips(g, goal.mates, 8 + own, 3)
+		local cw = LayoutChips(g, (not seg) and goal.mates or nil, 8 + own, 3)
 		g.text:SetWidth(rowWidth - GOAL_TEXT_X - 8 - (counts and (38 + 6) or 0) - ((cw > 0) and (cw + 6) or 0))
 		g.text:SetText(goal.name)
-		barH = barH or 3
+		barH = seg and SEG_H or (barH or 3)
 		local h = math.max(GOAL_H, math.ceil(g.text:GetStringHeight()) + 14) + math.max(0, barH - 3)
 		g.barBg:SetHeight(barH)
 		g.bar:SetHeight(barH)
@@ -354,6 +401,8 @@ local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike)
 			-- so breit wie der Platz vor dem Text; ohne Balken so hoch wie eine Textzeile
 			local barOn = goal.count and bars
 			local sz = math.min(18, barOn and (h - 8) or 13)
+			-- Segmentleiste: das Symbol steht nur vor dem Text, höchstens eine Textzeile hoch und endet über der Leiste
+			if seg then sz = math.max(8, math.min(14, h - 5 - (barH + 3) - 2)) end
 			g.icon:SetSize(sz, sz)
 			g.icon:ClearAllPoints()
 			g.icon:SetPoint("TOPLEFT", g, "TOPLEFT", 10, -5)   -- etwas weiter links: so bleibt rechts vom Symbol Platz bis zum Text
@@ -401,22 +450,52 @@ local function RenderGoals(row, goals, top, rowWidth, bars, barH, cfg, strike)
 		end
 
 		if goal.count then
-			if counts then
-				SetPill(g.pill, goal.done and "ok" or "warn", goal.count, 38, 14)
-			else
+			if seg then
+				-- Zahl ohne Etikett, nur in der Tonfarbe, oben rechts; darunter die Leiste
 				HidePill(g.pill)
+				if counts then
+					local tc = TONES[goal.done and "ok" or "warn"]
+					g.pill.text:ClearAllPoints()
+					g.pill.text:SetPoint("TOPRIGHT", g, "TOPRIGHT", -8, -6)
+					g.pill.text:SetTextColor(tc.fg[1], tc.fg[2], tc.fg[3])
+					g.pill.text:SetText(goal.count)
+					g.pill.text:Show()
+				end
+				g.barBg:Hide()
+				g.bar:Hide()
+				if bars then
+					local oc = ownCol
+					if not oc then
+						local _, pc = UnitClass("player")
+						local cc = pc and RAID_CLASS_COLORS and RAID_CLASS_COLORS[pc]
+						oc = cc and { cc.r, cc.g, cc.b } or SexyEditModeUI.GOLD
+					end
+					SegBar(g, 10, goal.done and 1 or (goal.frac or 0), goal.mates, oc, 8, 1)
+				elseif g.segs then
+					for i = 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end
+				end
+			else
+				if g.segs then for i = 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end end
+				if counts then
+					g.pill.text:ClearAllPoints()
+					g.pill.text:SetPoint("CENTER", g.pill.tex, "CENTER", 0, 0)
+					SetPill(g.pill, goal.done and "ok" or "warn", goal.count, 38, 14)
+				else
+					HidePill(g.pill)
+				end
+				g.barBg:SetShown(bars)
+				g.bar:SetShown(bars)
+				g.bar:SetWidth(math.max(1, (rowWidth - GOAL_TEXT_X - 8) * (goal.frac or 0)))
+				local br, bgc, bb = 0.94, 0.75, 0.29
+				if goal.done then br, bgc, bb = 0.30, 0.76, 0.42 end
+				local SEMb = LibStub("SexyEditMode-1.0", true)
+				if SEMb and SEMb.PaintBar then SEMb:PaintBar(g.bar, br, bgc, bb, 1, "SexyQuestHelper") else g.bar:SetColorTexture(br, bgc, bb, 1) end
 			end
-			g.barBg:SetShown(bars)
-			g.bar:SetShown(bars)
-			g.bar:SetWidth(math.max(1, (rowWidth - GOAL_TEXT_X - 8) * (goal.frac or 0)))
-			local br, bgc, bb = 0.94, 0.75, 0.29
-			if goal.done then br, bgc, bb = 0.30, 0.76, 0.42 end
-			local SEMb = LibStub("SexyEditMode-1.0", true)
-			if SEMb and SEMb.PaintBar then SEMb:PaintBar(g.bar, br, bgc, bb, 1, "SexyQuestHelper") else g.bar:SetColorTexture(br, bgc, bb, 1) end
 		else
 			HidePill(g.pill)
 			g.barBg:Hide()
 			g.bar:Hide()
+			if g.segs then for i = 1, #g.segs do g.segs[i].bg:Hide(); g.segs[i].fill:Hide() end end
 		end
 		g:Show()
 	end
@@ -603,13 +682,13 @@ function S.help(host, c)
 
 	local entries = {
 		{ kind = "header", name = "Testmate", class = "MAGE", count = 2 },
-		{ kind = "quest", title = T("Wölfe im Wald", "Wolves in the woods"), level = UnitLevel("player"), pct = 60,
+		{ kind = "quest", member = "MAGE", title = T("Wölfe im Wald", "Wolves in the woods"), level = UnitLevel("player"), pct = 60,
 			goals = { { name = T("Wölfe getötet", "Wolves slain"), count = "5/8", frac = 5 / 8, itemIcon = "Interface/Icons/INV_Sword_04" }, { name = T("Fell gesammelt", "Pelt collected"), count = "1/1", frac = 1, done = true, itemIcon = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01" } } },
-		{ kind = "quest", title = T("Der verlorene Beutel", "The lost pouch"), level = math.max(1, UnitLevel("player") - 4), pct = 100, ready = true,
+		{ kind = "quest", member = "MAGE", title = T("Der verlorene Beutel", "The lost pouch"), level = math.max(1, UnitLevel("player") - 4), pct = 100, ready = true,
 			goals = { { name = T("Beutel gefunden", "Pouch found"), count = "1/1", frac = 1, done = true, itemIcon = "Interface/Icons/INV_Misc_Bag_10" } } },
 		-- zweiter Mitspieler: erst damit ist der Abstand der Karten zu sehen
 		{ kind = "header", name = "Brom", class = "WARRIOR", count = 1 },
-		{ kind = "quest", title = T("Kräuter für den Heiler", "Herbs for the healer"), level = UnitLevel("player") + 3, pct = 30,
+		{ kind = "quest", member = "WARRIOR", title = T("Kräuter für den Heiler", "Herbs for the healer"), level = UnitLevel("player") + 3, pct = 30,
 			goals = { { name = T("Friedensblumen gesammelt", "Peacebloom gathered"), count = "3/10", frac = 0.3, itemIcon = "Interface/Icons/INV_Misc_Flower_02" } } },
 	}
 
@@ -654,7 +733,8 @@ function S.help(host, c)
 			if e.ready then SetPill(row.kind, "ok", T("Bereit", "Ready"), 60, 16) else HidePill(row.kind) end   -- kein Prozent-Etikett: die Ziele darunter zeigen den Stand
 			row.kind.tex:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -5)
 			local top = math.max(HELP_ROW_H, math.ceil(row.fs:GetStringHeight()) + 12)
-			local gh = RenderGoals(row, e.goals, top - 2, W, cfg.showBars ~= false, cfg.barH, cfg)
+			local cc = e.member and RAID_CLASS_COLORS and RAID_CLASS_COLORS[e.member]
+			local gh = RenderGoals(row, e.goals, top - 2, W, cfg.showBars ~= false, cfg.barH, cfg, nil, true, cc and { cc.r, cc.g, cc.b } or nil)   -- Leiste in der Klassenfarbe des Mitspielers
 			h = gh > 0 and (top + 4 + gh + 4) or top
 		end
 		row:SetHeight(h)
@@ -1024,7 +1104,7 @@ function S.near(host, c)
 				if not goal.done then goals[#goals + 1] = goal end
 			end
 		end
-		local gh = RenderGoals(row, goals, NEAR_ROW_H - 2, contentW, cfg.showBars ~= false, cfg.barH, cfg, true)
+		local gh = RenderGoals(row, goals, NEAR_ROW_H - 2, contentW, cfg.showBars ~= false, cfg.barH, cfg, true, true)
 		local h = NEAR_ROW_H + ((gh > 0) and (4 + gh) or 0) + 4
 		row:SetHeight(h)
 		row:Show()

@@ -620,6 +620,9 @@ local function GetRow(i)
 		GameTooltip:SetText(self.mob or "", 1, 1, 1)
 		if self.quest then GameTooltip:AddLine(self.quest, 0.91, 0.76, 0.42) end
 		if self.need and self.need > 0 then GameTooltip:AddLine(self.have .. "/" .. self.need, 0.94, 0.75, 0.29) end
+		-- Taste dieser Quest (eigene Belegung aus den Einstellungen und die der Tastenbelegung des Spiels)
+		local hot = frame.HotkeyFor and self.questId and frame.HotkeyFor(self.questId)
+		if hot then GameTooltip:AddLine(T("Taste: ", "Key: ") .. hot, 0.48, 0.88, 0.56) end
 		if not editing then
 			GameTooltip:AddLine(T("Klick: anvisieren (das Monster muss in Sichtweite sein)", "Click: target (the mob must be in sight)"), 0.6, 0.6, 0.6)
 			GameTooltip:AddLine(T("Rechtsklick: in den Gruppenchat schreiben", "Right click: post to group chat"), 0.6, 0.6, 0.6)
@@ -916,6 +919,26 @@ function HK.Pretty(hk)
 	return mods .. (_G["KEY_" .. rest] or rest)
 end
 
+-- Taste(n) der Quest questId für den Tooltip ("Strg + F1, F2"): eigene Belegung und die aus den Tastenbelegungen des Spiels; nil ohne Taste
+function frame.HotkeyFor(questId)
+	for i, q in ipairs(HK.quests) do
+		if q.id == questId then
+			local keys = {}
+			local own = HK.Keys()[i]
+			if own then keys[#keys + 1] = HK.Pretty(own) end
+			if GetBindingKey then
+				for _, k in ipairs({ GetBindingKey("CLICK SexyQuestHelperHot" .. i .. ":LeftButton") }) do
+					local text = GetBindingText and GetBindingText(k, "KEY_") or k
+					local dup = false
+					for _, e in ipairs(keys) do if e == text then dup = true end end
+					if not dup then keys[#keys + 1] = text end
+				end
+			end
+			return #keys > 0 and table.concat(keys, ", ") or nil
+		end
+	end
+end
+
 local hotOwner = CreateFrame("Frame")   -- Besitzer der Override-Bindungen
 function HK.Bind()
 	if InCombatLockdown() then HK.pendingBind = true return end
@@ -965,6 +988,19 @@ for i = 1, HK.MAX do
 		end
 	end)
 end
+
+-- Dieselben Knöpfe stehen auch in den Tastenbelegungen des Spiels (Bindings.xml im Addon-Ordner, nicht in der .toc; Optionen > Tastenbelegung >
+-- AddOns > SexyQuestHelper): das Spiel verwaltet und speichert die Belegung selbst, auch wenn die eigene Taste hier einmal verloren geht.
+_G.BINDING_HEADER_SEXYQUESTHELPER = "SexyQuestHelper"
+for i = 1, HK.MAX do
+	_G["BINDING_NAME_CLICK SexyQuestHelperHot" .. i .. ":LeftButton"] = T("Quest ", "Quest ") .. i .. T(": nächsten Mob anvisieren", ": target next mob")
+end
+
+-- Die eigene Taste (Override-Bindung) nach Ladebildschirm, Talentwechsel und geladenen Tastenbelegungen erneuern: sie hängt nur an unserem
+-- Besitzer-Frame und ging sonst verloren, wenn ein anderes Addon oder das Spiel die Bindungen neu aufbaut
+local hkEv = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "ACTIVE_TALENT_GROUP_CHANGED" }) do pcall(hkEv.RegisterEvent, hkEv, e) end
+hkEv:SetScript("OnEvent", function() HK.Bind() end)
 
 -- Taste abfragen (Esc bricht ab, nach 10 Sekunden gibt die Abfrage auf)
 function HK.Capture(i)

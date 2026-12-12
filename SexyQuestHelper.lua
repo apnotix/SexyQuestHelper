@@ -9,6 +9,20 @@ local ST = {}   -- gemeinsamer Zustand statt vieler einzelner lokaler Variablen 
 -- MV: Sammeltabelle für Funktionen und Werte statt lokaler Variablen (gleicher Grund); steht hier oben, damit jede Funktion sie sieht
 -- nearTab: Reiter in "Quests in der Nähe" ("active" oder "hidden")
 local MV = { SUM_H = 26, nearTab = "active", NEAR_TAB_H = 32 }
+-- SetPropagateMouseClicks ist im Kampf gesperrt (ADDON_ACTION_BLOCKED): dort wird es nur gemerkt und nach dem Kampf nachgeholt
+MV.PropPending = {}
+function MV.Propagate(f)
+	if not f.SetPropagateMouseClicks then return end
+	-- Meldet das Spiel den Aufruf einmal als gesperrt (ADDON_ACTION_BLOCKED, siehe OnEvent), unterbleibt er künftig ganz
+	if _G.SexyQuestHelperDB and SexyQuestHelperDB.noPropagate then return end
+	if InCombatLockdown() then MV.PropPending[f] = true; return end
+	MV.PropPending[f] = nil
+	pcall(f.SetPropagateMouseClicks, f, true)
+end
+function MV.FlushPropagate()
+	if InCombatLockdown() then return end
+	for f in pairs(MV.PropPending) do MV.Propagate(f) end
+end
 local PREFIX = "SexyQuestHelper"
 local VERSION = "1.0.40" -- wird vom Release-Workflow zusammen mit ## Version in der .toc angehoben (GetAddOnMetadata fehlt auf Forever)
 ST.versions = {} -- [name] = Addon-Version des Mitglieds
@@ -399,6 +413,12 @@ local function SendDetails(channel)
 			local parts = {}
 			for i = 1, math.min(#p.objs, 4) do
 				local text = tostring(p.objs[i]):gsub("[|~%^=]", "")
+				-- Der Stand kommt aus den Zahlen des Questlogs (have/need), nicht aus dem Text: so zählt er auch, wenn der Text zwei Stände enthält
+				local gd = p.goals and p.goals[i]
+				if gd and (gd.need or 0) > 0 then
+					local nm = text:gsub("%s*:?%s*%d+%s*/%s*%d+%s*", " "):gsub("^%s+", ""):gsub("%s+$", "")
+					text = math.min(gd.have or 0, gd.need) .. "/" .. gd.need .. " " .. (nm ~= "" and nm or text)
+				end
 				-- Zähler zuerst ("3/8 Wolf"), dann wird nur der Name gekürzt: bei langen Zielen würde ein Kürzen am Ende den
 				-- Zähler abschneiden, und die Empfänger könnten den Stand nicht mehr lesen (der Mitspieler bliebe unsichtbar)
 				local ha, hb, hrest = text:match("^%s*(%d+)/(%d+)%s+(.-)%s*$")
@@ -441,6 +461,12 @@ function BroadcastProgress()
 		if p then list[#list + 1] = id .. "=" .. p.pct .. (p.ready and "r" or "") end
 	end
 	local text = table.concat(list, ",")
+	-- Auch die Zieltexte gehören zum Stand: ändert sich nur ein Zähler, ohne dass sich das Prozent ändert (z. B. 3/120 statt 2/120), muss
+	-- er trotzdem gesendet werden, sonst bliebe bei den anderen der alte Zähler stehen
+	for _, id in ipairs(SortedIds(myIds)) do
+		local p = myProgress[id]
+		if p and p.objs then text = text .. "|" .. table.concat(p.objs, "~") end
+	end
 	if text == lastProgressSent and GetTime() - lastProgressAt < 2 then return end
 	lastProgressSent, lastProgressAt = text, GetTime()
 	SendIdList("P", "S", list, channel)
@@ -505,6 +531,17 @@ local function OnAddonMessage(prefix, msg, _, sender)
 		Refresh()
 		return
 	elseif kind == "D" or kind == "F" then
+		ST.detailsAt = ST.detailsAt or {}
+		ST.detailsAt[name] = GetTime()   -- für /sqh helpdebug: wann kamen die Ziele dieses Mitglieds zuletzt an
+		-- die letzten Nachrichten mit dem rohen Absender und dem Anfang des Inhalts (zeigt, wer wirklich was gesendet hat)
+		ST.detailLog = ST.detailLog or {}
+		local short = {}   -- nur Quests, die auch du hast: "Id=erstes Ziel"
+		for entry in rest:gmatch("[^%^]+") do
+			local qid, first = entry:match("^(%d+)=([^~]*)")
+			if qid and myIds[tonumber(qid)] then short[#short + 1] = qid .. "=" .. first:sub(1, 22) end
+		end
+		table.insert(ST.detailLog, { at = GetTime(), sender = tostring(sender), kind = kind, text = (#short > 0 and table.concat(short, " ^ ") or "(keine deiner Quests)") .. " [" .. #rest .. " Zeichen]" })
+		if #ST.detailLog > 8 then table.remove(ST.detailLog, 1) end
 		if kind == "D" or not detailsBy[name] then detailsBy[name] = {} end
 		for entry in rest:gmatch("[^%^]+") do
 			local loc = entry:match("^L=(%a+)$")
@@ -2213,7 +2250,7 @@ local function GetChip(owner, pool, i)
 	chip.text = chip:CreateFontString(nil, "OVERLAY", "SexyQuestHelperSmall")
 	chip.text:SetPoint("LEFT", chip.icon, "RIGHT", 4, 0)
 	chip:EnableMouse(true)
-	if chip.SetPropagateMouseClicks then pcall(chip.SetPropagateMouseClicks, chip, true) end
+	MV.Propagate(chip)
 	chip:SetScript("OnEnter", function(self)
 		if not self.item then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -2292,7 +2329,12 @@ end
 local function SplitGoalText(text)
 	text = tostring(text)
 	local a, b, rest = text:match("^%s*(%d+)/(%d+)%s+(.-)%s*$")
-	if a then return rest, tonumber(a), tonumber(b) end
+	if a then
+		-- Steht hinten noch einmal ein Stand ("20/20 Zukk'ash Carapace: 19/20"), gilt der hintere: der Zieltext des Spiels endet auf den Stand
+		local name2, c2, d2 = rest:match("^(.-)%s*:?%s*(%d+)/(%d+)%s*$")
+		if name2 and name2 ~= "" then return name2, tonumber(c2), tonumber(d2) end
+		return rest, tonumber(a), tonumber(b)
+	end
 	local name, c, d = text:match("^(.-)%s*:?%s*(%d+)/(%d+)%s*$")
 	if name and name ~= "" then return name, tonumber(c), tonumber(d) end
 	return text
@@ -2370,7 +2412,7 @@ end
 local function IconTip(parent, icon)
 	local hv = CreateFrame("Frame", nil, parent)
 	hv:EnableMouse(true)
-	if hv.SetPropagateMouseClicks then hv:SetPropagateMouseClicks(true) end
+	MV.Propagate(hv)
 	hv:SetAllPoints(icon)
 	hv:SetScript("OnEnter", function(self)
 		local gl = self.goal
@@ -5002,16 +5044,29 @@ function MV.MiniSegments(row, left, own, mates, ownCol, right, bottom, info)
 	end
 end
 
+-- Klassenicon als Text vor einem Namen (Tooltip): "|T...|t "; leer, wenn die Klasse unbekannt ist. Du selbst über UnitClass("player")
+function MV.ClassIconText(name)
+	local class = (name == UnitName("player")) and select(2, UnitClass("player")) or ClassFile(name)
+	if not class then return "" end
+	local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
+	if coords then
+		return ("|TInterface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES:14:14:0:0:256:256:%d:%d:%d:%d|t "):format(
+			coords[1] * 256, coords[2] * 256, coords[3] * 256, coords[4] * 256)
+	end
+	return ("|A:classicon-%s:14:14|a "):format(class:lower())
+end
+
 function MV.SegTip(self)
 	local info = self.row and self.row.segInfo
 	if not info then return end
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 	if info.title and info.title ~= "" then GameTooltip:AddLine(info.title, 1, 0.82, 0.3, true) end
 	local c = info.ownCol or SexyEditModeUI.GOLD
-	GameTooltip:AddDoubleLine(info.ownName or UnitName("player") or T("Du", "You"), info.ownText or "", c[1], c[2], c[3], 0.9, 0.87, 0.78)
+	local ownName = info.ownName or UnitName("player") or T("Du", "You")
+	GameTooltip:AddDoubleLine(MV.ClassIconText(ownName) .. ownName, info.ownText or "", c[1], c[2], c[3], 0.9, 0.87, 0.78)
 	for _, m in ipairs(info.mates or {}) do
 		local r, g, b = ClassColor(m.name)
-		GameTooltip:AddDoubleLine(m.name, m.text or "?", r, g, b, 0.9, 0.87, 0.78)
+		GameTooltip:AddDoubleLine(MV.ClassIconText(m.name) .. m.name, m.text or "?", r, g, b, 0.9, 0.87, 0.78)
 	end
 	GameTooltip:Show()
 end
@@ -6021,7 +6076,7 @@ local function ProgressChanged()
 	if not ok then return false end
 	for id, p in pairs(now) do
 		local o = myProgress[id]
-		if not o or o.pct ~= p.pct or o.ready ~= p.ready then return true end
+		if not o or o.pct ~= p.pct or o.ready ~= p.ready or table.concat(o.objs or {}, "~") ~= table.concat(p.objs or {}, "~") then return true end   -- auch ein geänderter Zähler zählt (Prozent kann gleich bleiben)
 	end
 	return false
 end
@@ -6029,6 +6084,11 @@ end
 frame:SetScript("OnEvent", function(_, event, ...)
 	if event == "CHAT_MSG_ADDON" then
 		OnAddonMessage(...)
+	elseif event == "ADDON_ACTION_BLOCKED" then
+		local addon, func = ...
+		if addon == "SexyQuestHelper" and tostring(func):find("SetPropagateMouseClicks", 1, true) and _G.SexyQuestHelperDB then
+			SexyQuestHelperDB.noPropagate = true   -- auf diesem Client gesperrt (auch außerhalb des Kampfes): nicht mehr aufrufen
+		end
 	elseif event == "QUEST_DATA_LOAD_RESULT" then
 		Refresh()
 	elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_WATCH_UPDATE" or event == "UNIT_QUEST_LOG_CHANGED" then
@@ -6052,6 +6112,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end
 	elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
 		-- Kampf beginnt/endet: Teilen-Knöpfe sofort ein- bzw. ausschalten
+		if event == "PLAYER_REGEN_ENABLED" then MV.FlushPropagate() end
 		for _, row in ipairs(rowPool) do UpdateShareButton(row.share) end
 		-- Fenster mit "Im Kampf: Kleine Ansicht" wechseln jetzt; nach dem Kampf noch einmal (UnitAffectingCombat hängt kurz nach)
 		if cfg.combatMain == "mini" or cfg.combatHelp == "mini" or cfg.combatNear == "mini" then
@@ -6260,7 +6321,8 @@ for _, e in ipairs({ "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN" }) do
 	pcall(frame.RegisterEvent, frame, e) -- nicht in jedem Client vorhanden
 end
 pcall(frame.RegisterEvent, frame, "QUEST_DATA_LOAD_RESULT") -- nicht in jedem Client vorhanden
-pcall(frame.RegisterEvent, frame, "QUEST_WATCH_UPDATE")      -- Ziel einer Quest geschafft
+pcall(frame.RegisterEvent, frame, "ADDON_ACTION_BLOCKED")
+pcall(frame.RegisterEvent, frame, "QUEST_WATCH_UPDATE")     -- Ziel einer Quest geschafft
 pcall(frame.RegisterUnitEvent, frame, "UNIT_QUEST_LOG_CHANGED", "player")
 
 -- Testmodus: simuliertes Gruppenmitglied (/sqh test und Vorschau im Edit Mode)
@@ -6387,6 +6449,54 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 	if arg == "helpdebug" then   -- Diagnose: "Mitspielern helfen": Rohdaten der Mitspieler und die daraus gebauten Ziele
 		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
 		local entries = BuildHelp()
+		-- Rohdaten je Gruppenmitglied (auch wenn das Fenster nichts zeigt): Gebiet, Version, Quest-IDs, Prozent, Zieltexte
+		say(("Kanal=%s, mein Gebiet=%s, %d Gruppenmitglieder"):format(tostring(GroupChannel()), tostring(myZoneKey), #GroupNames()))
+		for _, name in ipairs(GroupNames()) do
+			local m = members[name]
+			local ids = {}
+			for id in pairs(m and m.ids or {}) do ids[#ids + 1] = id end
+			table.sort(ids)
+			local at = ST.detailsAt and ST.detailsAt[name]
+			say(("  %s: Addon=%s, Version=%s, Gebiet=%s, Quests=%s, Ziele zuletzt empfangen vor %s"):format(name, tostring(m ~= nil), tostring(ST.versions[name]), tostring(m and m.zone), table.concat(ids, ","), at and (math.floor((GetTime() - at) * 10) / 10 .. " s") or "nie"))
+			for _, id in ipairs(ids) do
+				local p = progressBy[name] and progressBy[name][id]
+				local det = detailsBy[name] and detailsBy[name][id]
+				say(("    %s [%d]: pct=%s ready=%s, Ziele=%s"):format(tostring(QuestName(id)), id, tostring(p and p.pct), tostring(p and p.ready), det and table.concat(det, " ~ ") or "keine"))
+			end
+		end
+		-- "Quests in der Nähe": die Mitspieler-Segmente je Ziel meiner Quests, so wie die Leisten sie bekommen
+		say(("Quests in der Nähe (Mitspieler anzeigen=%s):"):format(tostring(cfg.nearMates)))
+		for _, id in ipairs(SortedIds(myIds)) do
+			local p = myProgress[id]
+			if p then
+				local goals = GoalList(id, p.objs, p.goals)
+				local perGoal, quest = NearMates(id, goals)
+				local any = #quest > 0
+				for j in ipairs(goals) do if perGoal[j] then any = true end end
+				if any then
+					say(("  %s [%d]"):format(tostring(QuestName(id)), id))
+					for j, g in ipairs(goals) do
+						local chips = {}
+						for _, c in ipairs(perGoal[j] or {}) do chips[#chips + 1] = ("%s=%s(%s)"):format(c.name, tostring(c.text), tostring(c.state)) end
+						say(("    Ziel %d: %s, ich=%s, Mitspieler: %s"):format(j, tostring(g.name), tostring(g.count), #chips > 0 and table.concat(chips, ", ") or "keine"))
+					end
+					for _, c in ipairs(quest) do say(("    ganze Quest: %s=%s(%s)"):format(c.name, tostring(c.text), tostring(c.state))) end
+				end
+			end
+		end
+		say("Letzte empfangene Ziel-Nachrichten (Absender roh, Alter, Inhalt):")
+		for _, d in ipairs(ST.detailLog or {}) do
+			say(("  %s [%s] vor %.1f s: %s"):format(d.sender, d.kind, GetTime() - d.at, d.text))
+		end
+		do
+			local mine = {}
+			for _, id in ipairs(SortedIds(myIds)) do
+				local p = myProgress[id]
+				if p and p.objs and #p.objs > 0 then mine[#mine + 1] = id .. "=" .. table.concat(p.objs, "~"):sub(1, 50) end
+			end
+			say("Mein Stand jetzt: " .. (#mine > 0 and table.concat(mine, " ^ "):sub(1, 140) or "-"))
+		end
+		if #entries == 0 then say("Das Fenster hat keine Einträge (niemand braucht Hilfe bei einer Quest, die du fertig hast).") end
 		for _, e in ipairs(entries) do
 			if e.kind == "header" then
 				say(("Mitspieler %s (%s Quests)"):format(tostring(e.name), tostring(e.count)))
