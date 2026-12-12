@@ -24,7 +24,7 @@ function MV.FlushPropagate()
 	for f in pairs(MV.PropPending) do MV.Propagate(f) end
 end
 local PREFIX = "SexyQuestHelper"
-local VERSION = "1.0.40" -- wird vom Release-Workflow zusammen mit ## Version in der .toc angehoben (GetAddOnMetadata fehlt auf Forever)
+local VERSION = "1.0.41" -- wird vom Release-Workflow zusammen mit ## Version in der .toc angehoben (GetAddOnMetadata fehlt auf Forever)
 ST.versions = {} -- [name] = Addon-Version des Mitglieds
 ST.blockedBy = {}      -- [name] = { [questID] = true }: Quests aus MEINER Liste, die das Mitglied laut seiner Meldung nicht annehmen kann
 ST.learnedBlocked = {} -- wie blockedBy, aber aus Fehlermeldungen beim Teilen gelernt
