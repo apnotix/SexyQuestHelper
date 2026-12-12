@@ -5,6 +5,10 @@ if not (SEM and SEM.RegisterNews) then return end
 
 SEM:RegisterNews("SexyQuestHelper", {
 	color = { 0.42, 0.71, 1 },
+	{ v = "1.0.42",
+		{ "Ausblenden mit Rückfrage", "Ein Rechtsklick auf eine Quest in einem der drei Fenster fragt jetzt vor dem Ausblenden nach. Blendest du die letzte sichtbare Quest in „Quests in der Nähe“ aus, bleibt das Fenster offen und springt auf „Ausgeblendet“.",
+		  "Hide with confirmation", "A right click on a quest in any of the three windows now asks before hiding it. If you hide the last visible quest in Quests nearby, the window stays open and switches to Hidden." },
+	},
 	{ v = "1.0.41",
 		{ "Hotkeys in der Tastenbelegung", "Die fünf Tasten der Quest-Aktionen stehen jetzt auch in den Tastenbelegungen des Spiels (Optionen › Tastenbelegung › AddOns › SexyQuestHelper). Der Tooltip eines Mobs zeigt die Taste seiner Quest. Neue Datei: einmal das Spiel ganz neu starten.",
 		  "Hotkeys in the key bindings", "The five keys of the quest actions are now also in the game's key bindings (Options > Key Bindings > AddOns > SexyQuestHelper). The tooltip of a mob shows the key of its quest. New file: restart the game once." },
