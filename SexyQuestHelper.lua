@@ -646,16 +646,32 @@ local function RefreshHiddenDialog()
 	if hiddenFrame and hiddenFrame:IsShown() then RefreshHiddenFrame() end
 end
 
-local function HideQuest(id)
+-- Ausblenden mit Rückfrage (in allen Fenstern): ein Rechtsklick geht schnell daneben. Erst die Bestätigung blendet wirklich aus (MV.DoHide).
+function MV.DoHide(id)
 	if not id then return end
 	GameTooltip:Hide()
 	SexyQuestHelperDB.nearHidden = SexyQuestHelperDB.nearHidden or {}
+	-- War das die letzte sichtbare Quest in "Quests in der Nähe", bleibt das Fenster offen und springt auf "Ausgeblendet" (siehe RefreshNear)
+	if nearUI and nearUI:IsShown() then ST.justHid = true end
 	SexyQuestHelperDB.nearHidden[id] = QuestName(id)
 	print("|cffe8c26aSexyQuestHelper|r " .. T("ausgeblendet: ", "hidden: ") .. QuestName(id) .. " |cff9b9180("
 		.. T("wieder einblenden im Edit Mode oder mit /sqh hidden", "show again in Edit Mode or with /sqh hidden") .. ")|r")
 	Refresh()
 	RefreshHiddenDialog()
 	if SexyQuestHelperAPI.RefreshTargets then SexyQuestHelperAPI.RefreshTargets() end   -- Quest-Aktionen neu aufbauen
+end
+
+local function HideQuest(id)
+	if not id then return end
+	GameTooltip:Hide()
+	StaticPopupDialogs["SEXYQUESTHELPER_HIDE"] = StaticPopupDialogs["SEXYQUESTHELPER_HIDE"] or {
+		text = "%s", button1 = YES, button2 = NO, timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+		OnAccept = function(_, data) MV.DoHide(data) end,
+	}
+	local dialog = StaticPopup_Show("SEXYQUESTHELPER_HIDE",
+		T("Quest ausblenden?\n\n", "Hide this quest?\n\n") .. "|cffffd100" .. QuestName(id) .. "|r\n\n"
+		.. T("Du kannst sie später unter „Ausgeblendet“ oder mit /sqh hidden wieder einblenden.", "You can show it again later under Hidden or with /sqh hidden."))
+	if dialog then dialog.data = id end
 end
 
 -- id = nil: alle wieder einblenden
@@ -1031,7 +1047,24 @@ local function OpenQuest(id)
 		print("|cffe8c26aSexyQuestHelper|r " .. QuestLink(id) .. " - " .. T("nicht in deinem Questlog.", "not in your quest log."))
 		return
 	end
-	if QuestMapFrame_OpenToQuestDetails then -- Retail-Stil
+	-- Forever (Retail-Stil): das Questlog ist die Weltkarte. Wie Polestar: die Quest auswählen und die Karte über den C-Öffner des Spiels
+	-- (C_Map.OpenWorldMap) im Gebiet der Quest öffnen; die Quest steht dann ausgewählt in der Liste. NICHT QuestMapFrame_OpenToQuestDetails oder
+	-- OpenQuestLog aus Addon-Code: sie schreiben die Seite der Quest in die Tabellen der Karte, und im Kampf werden dann deren Quest-Pins blockiert.
+	-- Nicht im Kampf (dort bleibt die Karte Addons verschlossen): die Anfrage wartet bis zum Kampfende (MV.FlushOpenQuest).
+	if C_Map and C_Map.OpenWorldMap and C_QuestLog and C_QuestLog.SetSelectedQuest then
+		if InCombatLockdown() then
+			MV.pendingOpen = id
+			print("|cffe8c26aSexyQuestHelper|r " .. T("Im Kampf nicht möglich: das Questlog öffnet sich nach dem Kampf.", "Not possible in combat: the quest log opens when combat ends."))
+			return
+		end
+		local map = _G.GetQuestUiMapID and GetQuestUiMapID(id)
+		if type(map) ~= "number" or map <= 0 then map = nil end
+		pcall(C_QuestLog.SetSelectedQuest, id)
+		pcall(C_Map.OpenWorldMap, map)
+		if MV.ShowInDaylightJournal then MV.ShowInDaylightJournal(id) end
+		return
+	end
+	if QuestMapFrame_OpenToQuestDetails then
 		pcall(QuestMapFrame_OpenToQuestDetails, id)
 		return
 	end
@@ -1066,6 +1099,44 @@ local function OpenQuest(id)
 	end
 	Select()
 	C_Timer.After(0, Select)
+end
+
+-- Mit Daylight UI ersetzt dessen Journal die Questliste der Karte: es kennt die ausgewählte Quest des Spiels nicht (es setzt sie nie), und die Karte
+-- öffnet bei ihm immer mit der Liste. Seine Zeile der Quest anklicken (ein gewöhnlicher Button, den es selbst anlegt: er hat das Feld quest mit der
+-- Quest-ID) zeigt die Quest dort direkt, so wie ein Klick des Spielers. Die Zeilen entstehen erst beim Öffnen: ein paar Versuche.
+function MV.ShowInDaylightJournal(id)
+	local loaded = (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("DaylightUI_Quests")) or (IsAddOnLoaded and IsAddOnLoaded("DaylightUI_Quests"))
+	if not loaded then return end
+	local tries = 0
+	local function try()
+		tries = tries + 1
+		local found
+		pcall(function()
+			local fr = EnumerateFrames()
+			while fr do
+				if fr.Click and fr.GetObjectType and fr:GetObjectType() == "Button" and fr:IsVisible() then
+					local q = fr.quest
+					if type(q) == "table" and q.id == id then found = fr break end
+				end
+				fr = EnumerateFrames(fr)
+			end
+		end)
+		if found then
+			pcall(found.Click, found, "LeftButton")
+		elseif tries < 6 then
+			C_Timer.After(0.35, try)
+		end
+	end
+	C_Timer.After(0.25, try)
+end
+
+-- Eine im Kampf gewünschte Quest nach dem Kampf im Questlog öffnen (die zuletzt gewünschte)
+function MV.FlushOpenQuest()
+	local id = MV.pendingOpen
+	if id and not InCombatLockdown() then
+		MV.pendingOpen = nil
+		OpenQuest(id)
+	end
 end
 
 -- Vergleicht zwei Versionen "a.b.c": -1, 0 oder 1
@@ -2409,11 +2480,21 @@ end
 
 -- Tooltip des Gegenstands bzw. Monsters beim Überfahren des Symbols eines Ziels (statt des Quest-Tooltips der Zeile). hover.goal = Ziel mit
 -- itemId / npcId / name; die Klicks gehen an die Zeile durch.
-local function IconTip(parent, icon)
+local function IconTip(parent, icon, area, owner)
 	local hv = CreateFrame("Frame", nil, parent)
 	hv:EnableMouse(true)
 	MV.Propagate(hv)
 	hv:SetAllPoints(icon)
+	-- Ziel mit Gegenstand/Monster: die ganze Zeile (area) zeigt den Tooltip, sonst nur das Symbol
+	function hv:Fit()
+		local gl = self.goal
+		self:ClearAllPoints()
+		self:SetAllPoints((area and gl and (gl.itemId or gl.npcId)) and area or icon)
+	end
+	-- Ist das Durchreichen der Klicks gesperrt, gibt der Rahmen sie an die Zeile weiter
+	hv:SetScript("OnMouseUp", function(_, btn)
+		if _G.SexyQuestHelperDB and SexyQuestHelperDB.noPropagate and owner and owner.Click then owner:Click(btn) end
+	end)
 	hv:SetScript("OnEnter", function(self)
 		local gl = self.goal
 		if not gl then return end
@@ -2563,8 +2644,9 @@ local function RenderGoals(row, goals, top, strike, seg, ownCol, ownName)
 		end
 		g.iconEdge:SetShown(goal.itemIcon ~= nil)
 		-- Tooltip des Gegenstands bzw. Monsters beim Überfahren des Symbols (statt des Quest-Tooltips der Zeile)
-		if not g.hover then g.hover = IconTip(g, g.icon) end
+		if not g.hover then g.hover = IconTip(g, g.icon, g, row) end
 		g.hover.goal = goal
+		g.hover:Fit()
 		g.hover:SetShown(goal.itemIcon ~= nil)
 		if goal.itemIcon then
 			-- so hoch wie Schrift und Fortschrittsbalken zusammen (von der Oberkante des Texts bis zur Unterkante des Balkens), höchstens
@@ -3676,12 +3758,22 @@ local function OpenMapProjector()
 	if not (ok and stitched) or not (C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return nil end
 	return O
 end
+-- Ein Rahmen von uns unter einem Rahmen des Spiels (Kartenfläche, Minimap): ohne Eltern erzeugt und danach daruntergesetzt, wie Polestar (CreateFrameUnder).
+-- Forever hängt sich bei eingeschalteter Gamepad-Oberfläche an CreateFrame und baut für ein Elternteil in einem offenen Fenster (Weltkarte) dessen
+-- Knopfliste im Code des Aufrufers neu auf: der Aufruf von uns hinterließ das Fenster verunreinigt ("blockiert wegen SexyQuestHelper"). SetParent
+-- fasst er nicht an.
+function MV.FrameUnder(parent)
+	local f = CreateFrame("Frame")
+	f:SetParent(parent)
+	return f
+end
+
 function MV.UpdateMapAreas()
 	local map = _G.WorldMapFrame
 	local canvas = map and ((map.GetCanvas and map:GetCanvas()) or (map.ScrollContainer and map.ScrollContainer.Child))
 	if not canvas then return end
 	if not MV.mapLayer then
-		MV.mapLayer = CreateFrame("Frame", nil, canvas)
+		MV.mapLayer = MV.FrameUnder(canvas)
 		MV.mapLayer:SetAllPoints(canvas)
 	end
 	local used = 0
@@ -3775,7 +3867,7 @@ function MV.UWDraw(view)
 	local list, mapID, w, h = MV.QuestAreaList()
 	if not list then return MV.UWHide() end
 	if not MV.uwLayer or MV.uwLayer:GetParent() ~= view.canvas then
-		MV.uwLayer = CreateFrame("Frame", nil, view.canvas)
+		MV.uwLayer = MV.FrameUnder(view.canvas)
 		MV.uwLayer:SetAllPoints(view.canvas)
 	end
 	MV.uwLayer:SetFrameLevel(math.max(1, (view.level or 1) + 3))
@@ -3968,7 +4060,7 @@ do
 	f:SetScript("OnEvent", function()
 		if not Minimap then return end
 		-- die Kreise liegen in einem Rahmen, der an der Minimap abschneidet
-		MV.miniLayer = CreateFrame("Frame", nil, Minimap)
+		MV.miniLayer = MV.FrameUnder(Minimap)
 		MV.miniLayer:SetAllPoints(Minimap)
 		MV.miniLayer:SetFrameLevel(Minimap:GetFrameLevel() + 2)
 		MV.miniLayer:SetClipsChildren(true)
@@ -4002,8 +4094,19 @@ local function HitIds(hits, x, y)
 	return ids
 end
 
+-- Gehört der Tooltip, der gerade steht, zur Minimap selbst (ihre Kreise, Beschriftungen, Rahmen)? Dann darf unser Gebiets-Tooltip ihn ersetzen
+local function MinimapOwned(o)
+	for _ = 1, 4 do
+		if not o then return false end
+		if o == Minimap or o == _G.MinimapCluster then return true end
+		o = o.GetParent and o:GetParent() or nil
+	end
+	return false
+end
+
 local function ShowAreaTip(owner, ids)
-	if GameTooltip:IsShown() and GameTooltip:GetOwner() ~= owner then return end
+	local cur = GameTooltip:IsShown() and GameTooltip:GetOwner() or nil
+	if cur and cur ~= owner and not (owner == MV.miniLayer and MinimapOwned(cur)) then return end
 	GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
 	for n, id in ipairs(ids) do
 		if n > 1 then GameTooltip:AddLine(" ") end
@@ -4013,6 +4116,83 @@ local function ShowAreaTip(owner, ids)
 	end
 	if owner == MV.mapLayer then GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6) end
 	GameTooltip:Show()
+end
+
+-- Eigener Tooltip für die Minimap: der Tooltip des Spiels wird über der Minimap von deren Code (Kreise, Beschriftungen) und anderen Addons
+-- jedes Bild wieder versteckt, unserer stand darum nie (Alpha 0, flackernd). Ein eigener Rahmen folgt der Maus und ist davon unabhängig.
+function MV.ShowMiniTip(ids)
+	local f = MV.miniTip
+	if not f then
+		f = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+		f:SetFrameStrata("TOOLTIP")
+		f:SetClampedToScreen(true)
+		f:EnableMouse(false)
+		if f.SetBackdrop then
+			f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
+				insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+		end
+		f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		f.text:SetPoint("TOPLEFT", 9, -9)
+		f.text:SetJustifyH("LEFT")
+		f.text:SetWordWrap(true)
+		f:Hide()
+		MV.miniTip = f
+	end
+	if f.SetBackdropColor then
+		local bg, edge = SexyEditModeUI.BG, SexyEditModeUI.EDGE
+		f:SetBackdropColor(bg[1], bg[2], bg[3], 0.96)
+		f:SetBackdropBorderColor(edge[1], edge[2], edge[3], 1)
+	end
+	local key = table.concat(ids, ",")
+	if f.key ~= key then   -- Text nur bei einem anderen Gebiet neu setzen
+		f.key = key
+		local lines = {}
+		for n, id in ipairs(ids) do
+			if n > 1 then lines[#lines + 1] = "" end
+			lines[#lines + 1] = "|cffffd24d" .. tostring(QuestName(id)) .. "|r"
+			local p = myProgress[id]
+			for _, text in ipairs(p and p.objs or {}) do lines[#lines + 1] = "|cffe6ddc7" .. tostring(text) .. "|r" end
+		end
+		lines[#lines + 1] = ""
+		lines[#lines + 1] = "|cff9b9180" .. (MV.miniWrapped and T("Klick: im Questlog öffnen", "Click: open in quest log") or T("Mittelklick: im Questlog öffnen", "Middle click: open in quest log")) .. "|r"
+		f.text:SetWidth(240)
+		f.text:SetText(table.concat(lines, "\n"))
+		f:SetSize(math.min(260, math.ceil(f.text:GetStringWidth()) + 18), math.ceil(f.text:GetStringHeight()) + 18)
+	end
+	-- an die Maus hängen (rechts unten daneben), jedes Mal nachziehen
+	local mx, my = GetCursorPosition()
+	local scale = UIParent:GetEffectiveScale()
+	f:ClearAllPoints()
+	f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", mx / scale + 16, my / scale - 12)
+	if not f:IsShown() then f:Show() end
+end
+
+-- Quest eines Gebiets öffnen (Klick auf Weltkarte oder Minimap): zuerst im Questlog zeigen, danach als Ziel wählen (Pfeil und Hervorhebung im Spiel);
+-- in umgekehrter Reihenfolge blieb die Quest im Log nicht ausgewählt
+function MV.OpenAreaQuest(id)
+	if not id or testMode then return end
+	OpenQuest(id)
+	if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID and not IsShiftKeyDown() then
+		C_Timer.After(0.15, function() pcall(C_SuperTrack.SetSuperTrackedQuestID, id) end)
+	end
+end
+
+-- Linksklick auf ein Gebiet der Minimap: Blizzards Skript der Minimap (OnMouseUp) setzt dabei einen Ping. Wir setzen unser Skript davor: liegt die Maus auf
+-- einem Gebiet, öffnet der Klick die Quest und das Skript des Spiels läuft nicht; sonst läuft es wie gewohnt (über securecall, damit nichts verunreinigt
+-- wird). Setzt ein später geladenes Addon das Skript neu, wird es beim nächsten Addon-Ereignis wieder davor gesetzt.
+function MV.WrapMinimapClick()
+	if not (Minimap and Minimap.GetScript) then return end
+	local cur = Minimap:GetScript("OnMouseUp")
+	if not cur or cur == MV.miniWrapper then return end
+	MV.miniWrapper = function(self, button, ...)
+		if button == "LeftButton" and MV.miniLayer and MV.tipOwner == MV.miniLayer and MV.hoverKey and MV.hoverKey ~= "" and Minimap:IsMouseOver() then
+			MV.OpenAreaQuest(tonumber(MV.hoverKey:match("^(%d+)")))
+			return
+		end
+		return securecall(cur, self, button, ...)
+	end
+	Minimap:SetScript("OnMouseUp", MV.miniWrapper)
+	MV.miniWrapped = true
 end
 
 function MV.HoverTick()
@@ -4047,11 +4227,23 @@ function MV.HoverTick()
 		miniTick = 0
 	end
 	if ids and owner then
-		ShowAreaTip(owner, ids)
+		-- nur neu aufbauen, wenn sich das Gebiet geändert hat oder der Tooltip weg ist: SetOwner alle 0,05 s hätte ihn jedes Mal zurückgesetzt
+		-- (er flackerte so, ohne je sichtbar zu werden)
+		if owner == MV.miniLayer then
+			MV.ShowMiniTip(ids)   -- Minimap: eigener Rahmen (der Tooltip des Spiels wird dort ständig versteckt)
+		else
+			if MV.miniTip and MV.miniTip:IsShown() then MV.miniTip:Hide() end
+			if key ~= MV.tipKey or not (GameTooltip:IsShown() and GameTooltip:GetOwner() == owner) then
+				ShowAreaTip(owner, ids)
+				MV.tipKey = key
+			end
+		end
 		MV.tipOwner = owner
 	elseif MV.tipOwner then
+		if MV.miniTip and MV.miniTip:IsShown() then MV.miniTip:Hide() end
 		if GameTooltip:GetOwner() == MV.tipOwner then GameTooltip:Hide() end
 		MV.tipOwner = nil
+		MV.tipKey = nil
 	end
 end
 
@@ -4096,35 +4288,59 @@ function MV.HoverDebug()
 		for id in pairs(MV.hoverIds or {}) do hot[#hot + 1] = tostring(id) end
 		say("hoverIds (leuchten): " .. (#hot > 0 and table.concat(hot, ",") or "keine"))
 	end
+	-- vorher: lief der Takt von selbst schon? (hoverKey und Tooltip VOR dem Handaufruf)
+	say(("vor dem Handaufruf: hoverKey=%s, Tooltip sichtbar %s, Besitzer unser Layer: %s"):format(tostring(MV.hoverKey), tostring(GameTooltip:IsShown()),
+		tostring(GameTooltip:GetOwner() == MV.tipOwner and MV.tipOwner ~= nil)))
+	-- den Takt einmal von Hand laufen lassen und sehen, was er daraus macht
+	local okTick, errTick = pcall(MV.HoverTick)
+	say(("HoverTick von Hand: %s%s; Minimapbreite %.0f, Skala %.2f, Radius %s m"):format(okTick and "ok" or "FEHLER ", okTick and "" or tostring(errTick),
+		Minimap:GetWidth(), Minimap:GetEffectiveScale(), tostring(MV.MinimapRadius and MV.MinimapRadius())))
+	say("danach: hoverKey=" .. tostring(MV.hoverKey) .. ", Tooltip sichtbar " .. tostring(GameTooltip:IsShown()) .. ", erste Zeile: "
+		.. tostring(GameTooltipTextLeft1 and GameTooltipTextLeft1:GetText()))
+	local gl, gt = GameTooltip:GetLeft(), GameTooltip:GetTop()
+	say(("Tooltip: Alpha %.2f, sichtbar(IsVisible) %s, Größe %.0f x %.0f, links %s, oben %s, Skala %.2f, Ebene %s, Zeilen %s; Bildschirm %.0f x %.0f"):format(
+		GameTooltip:GetAlpha(), tostring(GameTooltip:IsVisible()), GameTooltip:GetWidth(), GameTooltip:GetHeight(), tostring(gl and math.floor(gl)),
+		tostring(gt and math.floor(gt)), GameTooltip:GetEffectiveScale(), tostring(GameTooltip:GetFrameStrata()), tostring(GameTooltip:NumLines()),
+		GetScreenWidth(), GetScreenHeight()))
 	local owner = GameTooltip:GetOwner()
 	say("Tooltip sichtbar: " .. tostring(GameTooltip:IsShown()) .. ", Besitzer: " .. tostring(owner and (owner.GetName and owner:GetName()) or owner) .. "; hoverKey=" .. tostring(MV.hoverKey) .. ", tipOwner=" .. tostring(MV.tipOwner))
 end
 
 -- Blizzards eigene Questgebiete (Blobs) unterbinden (Einstellung hideBlobs): auf der Weltkarte die Pins der Vorlage QuestBlobPinTemplate
--- (Füll- und Randdeckkraft 0; sie setzen ihre Werte selbst in OnUpdate, darum ein Haken), auf der Minimap die Ringe des Rahmens (Skala und Deckkraft 0).
-local blobsHooked = setmetatable({}, { __mode = "k" })
+-- (Füll- und Randdeckkraft 0; sie setzen ihre Werte selbst in OnUpdate, darum setzt unser Takt sie jedes Bild neu, ohne Haken auf ihre Skripte),
+-- auf der Minimap die Ringe des Rahmens (Skala und Deckkraft 0).
 local BLOB_RINGS = { "QuestBlob", "TaskBlob", "ArchBlob", "ScenarioBlob" }   -- ScenarioBlob: Escort- und Szenario-Quests (nur, wo der Client die Setter kennt)
 local ringsOwn
-function MV.ApplyBlobs()
+-- Pins der Weltkarte: nur die Deckkraft der Pins setzen, kein Haken auf deren Skripte. Die Pins setzen ihre Werte selbst in OnUpdate (nach unserem
+-- Takt): darum liegt je Pin ein eigener kleiner Rahmen darunter, dessen OnUpdate nach dem des Pins läuft (Kinder nach den Eltern) und die Werte
+-- wieder auf 0 setzt.
+local blobHiders = setmetatable({}, { __mode = "k" })
+function MV.ApplyMapBlobs()
 	local hide = cfg.hideBlobs ~= false
-	MV.blobsHidden = hide
-	-- Weltkarte
 	local map = _G.WorldMapFrame
 	if map and map.EnumeratePinsByTemplate then
 		for _, template in ipairs({ "QuestBlobPinTemplate", "ScenarioBlobPinTemplate" }) do
 			for b in map:EnumeratePinsByTemplate(template) do
 				if type(b.SetFillAlpha) == "function" then
-					if not blobsHooked[b] and b.HookScript then
-						blobsHooked[b] = true
-						b:HookScript("OnUpdate", function(self)
-							if MV.blobsHidden then self:SetFillAlpha(0); self:SetBorderAlpha(0); self:SetAlpha(0) end   -- auch die ganze Fläche des Pins: SetFillAlpha allein hat bei manchen Clients keine Wirkung
+					if not blobHiders[b] then
+						local h = MV.FrameUnder(b)
+						h:SetScript("OnUpdate", function()
+							if MV.blobsHidden then b:SetFillAlpha(0); b:SetBorderAlpha(0); b:SetAlpha(0) end
 						end)
+						blobHiders[b] = h
 					end
+					-- auch die ganze Fläche des Pins: SetFillAlpha allein hat bei manchen Clients keine Wirkung
 					if hide then b:SetFillAlpha(0); b:SetBorderAlpha(0); b:SetAlpha(0) else b:SetFillAlpha(128); b:SetBorderAlpha(192); b:SetAlpha(1) end
 				end
 			end
 		end
 	end
+end
+
+function MV.ApplyBlobs()
+	local hide = cfg.hideBlobs ~= false
+	MV.blobsHidden = hide
+	MV.ApplyMapBlobs()
 	-- Minimap: Ring, Innenfläche und Außenfläche der Blobs (Quest, Aufgaben, Archäologie); die ursprünglichen Werte merken, damit sich das
 	-- Ausblenden zurücknehmen lässt
 	if Minimap then
@@ -4154,13 +4370,8 @@ end
 -- Die Weltkarte ist ein Blizzard-Addon, das erst später geladen werden kann: die Haken kommen bei jedem geladenen Addon erneut und zusätzlich
 -- prüft ein Takt alle 0,4 s, solange die Karte offen ist.
 do
-	local hooked, reported
-	local function Hook()
-		if hooked or not _G.WorldMapFrame then return end
-		hooked = true
-		WorldMapFrame:HookScript("OnShow", function() MV.UpdateMapAreas(); pcall(MV.ApplyBlobs) end)
-		if WorldMapFrame.OnMapChanged then hooksecurefunc(WorldMapFrame, "OnMapChanged", function() MV.UpdateMapAreas(); pcall(MV.ApplyBlobs) end) end
-	end
+	local reported
+	local lastShown, lastMapID
 	local f = CreateFrame("Frame")
 	f:RegisterEvent("PLAYER_LOGIN")
 	f:RegisterEvent("ADDON_LOADED")
@@ -4171,14 +4382,18 @@ do
 	local downX, downY
 	f:SetScript("OnEvent", function(_, event, button)
 		if event == "GLOBAL_MOUSE_DOWN" then
-			if button == "LeftButton" then downX, downY = GetCursorPosition() else downX = nil end
+			if button == "LeftButton" or button == "MiddleButton" then downX, downY = GetCursorPosition() else downX = nil end
 			return
 		elseif event == "GLOBAL_MOUSE_UP" then
 			local dx0, dy0 = downX, downY
 			downX = nil
-			if button ~= "LeftButton" or not dx0 or not MV.hoverKey or MV.hoverKey == "" then return end
+			if (button ~= "LeftButton" and button ~= "MiddleButton") or not dx0 or not MV.hoverKey or MV.hoverKey == "" then return end
 			local map = _G.WorldMapFrame
-			if not (map and map:IsShown()) or MV.tipOwner ~= MV.mapLayer then return end   -- nur ein Gebiet der Weltkarte unter der Maus
+			local onMap = map and map:IsShown() and MV.tipOwner == MV.mapLayer
+			local onMini = MV.miniLayer and MV.tipOwner == MV.miniLayer and Minimap:IsMouseOver() and not MV.miniWrapped   -- ohne eigenes Skript (siehe WrapMinimapClick): Mittelklick
+			if not (onMap or onMini) then return end   -- nur ein Gebiet der Weltkarte oder der Minimap unter der Maus
+			-- Weltkarte: Linksklick. Minimap: Mittelklick, denn ein Linksklick setzt dort Blizzards Ping (und lässt sich nicht abfangen)
+			if (onMap and button ~= "LeftButton") or (onMini and button ~= "MiddleButton") then return end
 			local x, y = GetCursorPosition()
 			if (x - dx0) ^ 2 + (y - dy0) ^ 2 > 36 then return end   -- die Karte wurde gezogen
 			local foci = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
@@ -4188,16 +4403,27 @@ do
 			end
 			local id = tonumber(MV.hoverKey:match("^(%d+)"))
 			if not id or testMode then return end
-			-- die Quest als Ziel wählen (Pfeil und Hervorhebung im Spiel) und im Questlog zeigen
-			if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID and not IsShiftKeyDown() then pcall(C_SuperTrack.SetSuperTrackedQuestID, id) end
-			OpenQuest(id)
+			MV.OpenAreaQuest(id)   -- im Questlog zeigen und als Ziel wählen
 			return
 		end
-		pcall(Hook)
 		pcall(MV.RegisterUW)
+		pcall(MV.WrapMinimapClick)
 	end)
 	local tick, hoverTick = 0, 0
 	f:SetScript("OnUpdate", function(_, elapsed)
+		-- Karte geöffnet oder gewechselt: ohne Haken auf die Karte (wie Polestar nur lesen) jedes Bild vergleichen, ob sie auf oder die Karten-ID anders ist
+		local map = _G.WorldMapFrame
+		local shownNow = map and map:IsShown() and true or false
+		local mapIDNow = shownNow and map.GetMapID and map:GetMapID() or nil
+		if shownNow ~= lastShown or mapIDNow ~= lastMapID then
+			lastShown, lastMapID = shownNow, mapIDNow
+			if shownNow then
+				pcall(MV.UpdateMapAreas)
+				pcall(MV.ApplyBlobs)
+			end
+		end
+		-- die Blizzard-Kreise der Weltkarte setzen ihre Deckkraft selbst jedes Bild: jedes Bild wieder auf 0
+		if shownNow and MV.blobsHidden then pcall(MV.ApplyMapBlobs) end
 		hoverTick = hoverTick - elapsed
 		if hoverTick <= 0 then
 			hoverTick = 0.05
@@ -4208,7 +4434,6 @@ do
 		tick = 0.4
 		pcall(MV.ApplyBlobs)
 		if _G.WorldMapFrame and WorldMapFrame:IsShown() then
-			pcall(Hook)
 			local ok, err = pcall(MV.UpdateMapAreas)
 			if not ok and not reported then
 				reported = true
@@ -5146,7 +5371,7 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			row.iconEdge:SetVertexColor(1, 1, 1, 0.5)
 			row.iconEdge:SetPoint("TOPLEFT", row.icon, "TOPLEFT", -1, 1)
 			row.iconEdge:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 1, -1)
-			row.hover = IconTip(row, row.icon)
+			row.hover = IconTip(row, row.icon, row, row)
 			row.chips = {}   -- Stand der Gruppenmitglieder (siehe LayoutChips), rechts vor der Zahl
 			row.strike = row:CreateTexture(nil, "OVERLAY")   -- Durchstreichen erledigter Ziele
 			row.strike:SetHeight(1)
@@ -5206,6 +5431,7 @@ function MV.ShowMiniList(f, entries, fresh, custom)
 			row.iconEdge:Hide()
 		end
 		row.hover.goal = e
+		row.hover:Fit()
 		row.hover:SetShown(e.itemIcon ~= nil and (e.itemId ~= nil or e.npcId ~= nil))
 		local ix = e.indent and 12 or 0   -- Ziele unter einer Quest rücken ein
 		-- zweizeilige Zeile: das Symbol steht nur vor dem Text (Höhe einer Textzeile); die Leiste darunter beginnt am linken Rand
@@ -5418,6 +5644,11 @@ function RefreshNear()
 	if MV.nearTab == "hidden" and HiddenCount() == 0 then MV.nearTab = "active" end   -- nichts mehr ausgeblendet: zurück zu "Aktiv"
 	local entries, sig = BuildNear()
 	nearUI.sig = sig
+	-- Gerade die letzte sichtbare Quest ausgeblendet (MV.DoHide): das Fenster bleibt offen und springt auf "Ausgeblendet"
+	if ST.justHid then
+		ST.justHid = nil
+		if #entries == 0 and MV.nearTab ~= "hidden" and HiddenCount() > 0 and not MV.IsMin("minNear") then MV.nearTab = "hidden" end
+	end
 	-- Pfeil in der Welt über dem Abgabe-NPC der nächsten fertigen Quest (WorldArrow.lua); ohne eingeschaltetes Fenster keiner
 	if SexyQuestHelperAPI.SetWorldArrow then
 		local pick, enabled = nil, cfg.worldArrow ~= false
@@ -6112,7 +6343,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end
 	elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
 		-- Kampf beginnt/endet: Teilen-Knöpfe sofort ein- bzw. ausschalten
-		if event == "PLAYER_REGEN_ENABLED" then MV.FlushPropagate() end
+		if event == "PLAYER_REGEN_ENABLED" then MV.FlushPropagate(); MV.FlushOpenQuest() end
 		for _, row in ipairs(rowPool) do UpdateShareButton(row.share) end
 		-- Fenster mit "Im Kampf: Kleine Ansicht" wechseln jetzt; nach dem Kampf noch einmal (UnitAffectingCombat hängt kurz nach)
 		if cfg.combatMain == "mini" or cfg.combatHelp == "mini" or cfg.combatNear == "mini" then
@@ -6508,6 +6739,37 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 				end
 			end
 		end
+		return
+	end
+	if arg == "logdebug" or arg:match("^logdebug%s+%d+$") then   -- Diagnose: warum öffnet OpenQuest das Questlog, ohne die Quest auszuwählen?
+		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+		local function ty(name) return type(_G[name]) end
+		say(("Funktionen: QuestMapFrame_OpenToQuestDetails=%s, SelectQuestLogEntry=%s, QuestLog_SetSelection=%s, ToggleQuestLog=%s, C_QuestLog.SetSelectedQuest=%s, GetQuestLogSelection=%s"):format(
+			ty("QuestMapFrame_OpenToQuestDetails"), ty("SelectQuestLogEntry"), ty("QuestLog_SetSelection"), ty("ToggleQuestLog"),
+			type(C_QuestLog and C_QuestLog.SetSelectedQuest), ty("GetQuestLogSelection")))
+		say(("Öffner: C_Map.OpenWorldMap=%s, GetQuestUiMapID=%s, Weg von OpenQuest: %s"):format(type(C_Map and C_Map.OpenWorldMap), ty("GetQuestUiMapID"),
+			(C_Map and C_Map.OpenWorldMap and C_QuestLog and C_QuestLog.SetSelectedQuest) and "C_Map.OpenWorldMap (wie Polestar)" or "QuestMapFrame_OpenToQuestDetails"))
+		say(("Fenster: QuestLogFrame=%s, QuestMapFrame=%s, WorldMapFrame=%s, QuestLogPopupDetailFrame=%s"):format(ty("QuestLogFrame"), ty("QuestMapFrame"), ty("WorldMapFrame"), ty("QuestLogPopupDetailFrame")))
+		local id = tonumber(arg:match("%d+$"))
+		if not id then
+			for qid in pairs(myLogIds) do id = id and math.min(id, qid) or qid end   -- ohne Angabe: irgendeine Quest aus dem Log
+		end
+		if not id then say("keine Quest im Log gefunden") return end
+		say(("Test mit Quest %s (%s): Logindex=%s, in myIds=%s"):format(tostring(id), tostring(QuestName(id)), tostring(QuestLogIndex(id)), tostring(myIds[id] ~= nil)))
+		OpenQuest(id)
+		C_Timer.After(0.5, function()
+			local function shown(name) local f = _G[name]; return f and f.IsShown and tostring(f:IsShown()) or "-" end
+			local qm = _G.QuestMapFrame
+			say(("Karte: WorldMapFrame sichtbar=%s, QuestMapFrame IsVisible=%s, Karten-ID=%s, Quest-Gebiet=%s"):format(shown("WorldMapFrame"),
+				tostring(qm and qm.IsVisible and qm:IsVisible()), tostring(WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()),
+				tostring(_G.GetQuestUiMapID and GetQuestUiMapID(id))))
+			say(("Retail-Stil: Fehler von OpenToQuestDetails=%s, QuestMapFrame_ShowQuestDetails=%s, DetailsFrame sichtbar=%s, QuestsFrame sichtbar=%s, ausgewählte Quest=%s"):format(
+				tostring(MV.openErr), type(_G.QuestMapFrame_ShowQuestDetails), tostring(qm and qm.DetailsFrame and qm.DetailsFrame:IsShown()),
+				tostring(qm and qm.QuestsFrame and qm.QuestsFrame:IsShown()), tostring(C_QuestLog and C_QuestLog.GetSelectedQuest and C_QuestLog.GetSelectedQuest())))
+			say(("nach 0,5 s: QuestLogFrame sichtbar=%s, WorldMapFrame=%s, QuestLogPopupDetailFrame=%s, Auswahl=%s, Titel im Detail=%s"):format(
+				shown("QuestLogFrame"), shown("WorldMapFrame"), shown("QuestLogPopupDetailFrame"),
+				tostring(GetQuestLogSelection and GetQuestLogSelection()), tostring(_G.QuestLogQuestTitle and QuestLogQuestTitle:GetText())))
+		end)
 		return
 	end
 	if arg == "hover" then MV.HoverDebug() return end   -- Diagnose: Maus über einem Gebiet der Minimap
