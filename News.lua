@@ -5,6 +5,18 @@ if not (SEM and SEM.RegisterNews) then return end
 
 SEM:RegisterNews("SexyQuestHelper", {
 	color = { 0.42, 0.71, 1 },
+	{ v = "1.0.41",
+		{ "Hotkeys in der Tastenbelegung", "Die fünf Tasten der Quest-Aktionen stehen jetzt auch in den Tastenbelegungen des Spiels (Optionen › Tastenbelegung › AddOns › SexyQuestHelper). Der Tooltip eines Mobs zeigt die Taste seiner Quest. Neue Datei: einmal das Spiel ganz neu starten.",
+		  "Hotkeys in the key bindings", "The five keys of the quest actions are now also in the game's key bindings (Options > Key Bindings > AddOns > SexyQuestHelper). The tooltip of a mob shows the key of its quest. New file: restart the game once." },
+		{ "Zähler der Mitspieler", "Ein Ziel mit zwei Zählern im Text (zum Beispiel 20/20 und 19/20) zeigte den falschen. Jetzt zählt der richtige, und dein eigener Stand wird aus den Zahlen des Questlogs gesendet. Auch ein geänderter Zähler ohne neues Prozent kommt bei den anderen an.",
+		  "Group member counters", "A goal with two counters in its text (for example 20/20 and 19/20) showed the wrong one. Now the right one counts, and your own count is sent from the quest log numbers. A changed counter without a new percent also reaches the others." },
+		{ "Klassenicons im Tooltip", "Der Tooltip der Leiste zeigt vor jedem Spielernamen sein Klassenicon.",
+		  "Class icons in the tooltip", "The tooltip of the bar shows the class icon in front of every player name." },
+		{ "Vorschau", "Die Vorschau von Quests in der Nähe und Mitspielern helfen zeigt das neue Layout: Zahl ohne Etikett und die Leiste mit einem Segment je Spieler in Klassenfarben.",
+		  "Preview", "The preview of Quests nearby and Help your group shows the new layout: number without a pill and the bar with one segment per player in class colors." },
+		{ "Diagnose und Kampf", "/sqh helpdebug zeigt jetzt Kanal, Gruppenmitglieder, deren Ziele und Absender der empfangenen Nachrichten. Der gesperrte Aufruf SetPropagateMouseClicks wird nicht mehr ausgeführt, wenn ihn das Spiel meldet.",
+		  "Diagnostics and combat", "/sqh helpdebug now shows the channel, group members, their goals and the senders of received messages. The blocked call SetPropagateMouseClicks is no longer made once the game reports it." },
+	},
 	{ v = "1.0.40",
 		{ "Spieler in der Leiste", "In Quests in der Nähe zeigt eine Leiste unter jedem Ziel einen Abschnitt je Spieler: du in deiner Klassenfarbe, Mitspieler in ihrer. Fährst du darüber, nennt ein Tooltip jeden Spieler mit seinem Stand. Die Zahl steht ohne Etikett. Im Raid zeigt die Leiste nur dich.",
 		  "Players in the bar", "In Quests nearby a bar under each goal shows one segment per player: you in your class color, group members in theirs. Hover it for a tooltip with every player and their count. The number has no pill. In a raid the bar shows only you." },
