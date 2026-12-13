@@ -93,6 +93,12 @@ local DEFAULTS = {
 	hideBlobs = true,          -- Blizzards eigene Questgebiete (Kreise) auf Karte und Minimap ausblenden
 	minimapAreas = true,       -- ... und auf der Minimap
 	mapAreas = true,           -- Questgebiete als Kreise auf der Weltkarte
+	areaLink = 150,            -- Meter: Zielpunkte bis zu diesem Abstand bilden ein gemeinsames Gebiet
+	availTurn = false,         -- fertige Quests als gelbes "?" am Abgabe-NPC auf Karte und Minimap
+	availRep = false,          -- wiederholbare Quests (Tagesquests ...) auch als annehmbar zeigen (blaues "!")
+	availExplored = false,     -- Symbole in unerforschten Gebieten verbergen
+	availLow = false,          -- annehmbare Quests: auch graue (zu niedrige) zeigen, mit grauem Symbol
+	availQuests = false,       -- annehmbare Quests (Vorquest erledigt) als gelbes "!" auf Weltkarte und Minimap (braucht QuestieDB)
 	worldLift = 30,            -- Pixel, um die der Strahl über dem Abgabe-NPC angehoben wird (sonst steckt sein Fuß im Boden)
 	worldColor = { r = 0.35, g = 1, b = 0.5 },   -- Farbe von Strahl und Pfeil über dem Abgabe-NPC
 	worldArrow = true,         -- großer Pfeil über dem Abgabe-NPC in der Welt (setzt einen Wegpunkt, siehe WorldArrow.lua)
@@ -216,7 +222,7 @@ local function CanAcceptByQuestieDB(id)
 end
 
 -- Kann ICH diese Quest annehmen (Vorquest erfuellt, Stufe, ...)? Dafuer gibt es
--- keine Blizzard-API. Reihenfolge: QuestieDB-Daten, sonst Questie (IsDoable), sonst
+-- keine Blizzard-API. Reihenfolge: QuestieDB-Daten (das Datenaddon), sonst
 -- "ja" (unbekannt; dann lernen wir aus der Fehlermeldung beim Teilen).
 local acceptCache = {}
 local function CanAccept(id)
@@ -224,18 +230,7 @@ local function CanAccept(id)
 	if c and GetTime() - c.t < 30 then return c.value end
 	local value = true
 	local byDb = CanAcceptByQuestieDB(id)
-	if byDb ~= nil then
-		value = byDb
-	else
-		local loader = _G.QuestieLoader
-		if loader and loader.ImportModule then
-			local ok, qdb = pcall(loader.ImportModule, loader, "QuestieDB")
-			if ok and qdb and qdb.IsDoable then
-				local ok2, doable = pcall(qdb.IsDoable, id)
-				if ok2 and doable == false then value = false end
-			end
-		end
-	end
+	if byDb ~= nil then value = byDb end
 	acceptCache[id] = { value = value, t = GetTime() }
 	return value
 end
@@ -3407,20 +3402,31 @@ local function Wanted(mapID, ...)
 	return wanted
 end
 
--- Questie (falls geladen) kennt die Zuordnung AreaId -> UiMapID; damit ist der Vergleich unabhaengig
--- von der Client-Sprache. Nil = keine Zuordnung bekannt.
+-- Das Datenaddon QuestieDB kennt die Zuordnung AreaId -> UiMapID (Zonentabelle in seinen Stützdaten); damit ist der Vergleich unabhaengig
+-- von der Client-Sprache. Nil = keine Zuordnung bekannt. Die Tabelle steht dort als Text ("return { ... }") und wird einmal geladen.
 local function AreaToMap(areaId)
 	local m = ST.areaMaps[areaId]
 	if m == nil then
 		m = false
-		local loader = _G.QuestieLoader
-		if loader and loader.ImportModule then
-			local ok, zoneDB = pcall(loader.ImportModule, loader, "ZoneDB")
-			if ok and zoneDB and zoneDB.GetUiMapIdByAreaId then
-				local ok2, id = pcall(zoneDB.GetUiMapIdByAreaId, zoneDB, areaId)
-				if ok2 and type(id) == "number" and id > 0 then m = id end
-			end
+		if ST.zoneTable == nil then
+			ST.zoneTable = false
+			pcall(function()
+				local lib = _G.GetLibQuestieDB and _G.GetLibQuestieDB(6, "SexyQuestHelper") or _G.LibQuestieDB
+				local zone = lib and lib.Support and lib.Support.Get("ZoneDB")
+				local priv = zone and zone.private
+				if not priv then return end
+				local t = {}
+				for _, key in ipairs({ "areaIdToUiMapId", "areaIdToUiMapIdOverride" }) do   -- die zweite überschreibt die erste
+					local text = priv[key]
+					local fn = type(text) == "string" and loadstring(text)
+					local part = fn and fn()
+					if type(part) == "table" then for k, v in pairs(part) do t[k] = v end end
+				end
+				ST.zoneTable = t
+			end)
 		end
+		local id = ST.zoneTable and ST.zoneTable[areaId]
+		if type(id) == "number" and id > 0 then m = id end
 		ST.areaMaps[areaId] = m
 	end
 	return m or nil
@@ -3583,10 +3589,11 @@ end
 -- zu einem Gebiet (Mittelpunkt und Radius in Meter). Gemerkt je Quest, solange QuestPoints dieselbe Punktliste liefert.
 ST.areaCache = {}
 local AREA_SIDES = 32   -- Ecken des Umrisses (mehr = weichere Ecken)
-local AREA_LINK, AREA_MIN_R, AREA_PAD = 90, 20, 12   -- ähnliche Maße wie Polestar: Punkte bis 90 m Abstand bilden ein Gebiet
+local AREA_MIN_R, AREA_PAD = 20, 12
 function MV.Areas(id, points, w, h)
+	local AREA_LINK = cfg.areaLink or 150   -- Einstellung: Punkte bis zu diesem Abstand (Meter) bilden ein Gebiet
 	local c = ST.areaCache[id]
-	if c and c.points == points and c.w == w then return c.areas end
+	if c and c.points == points and c.w == w and c.link == AREA_LINK then return c.areas end
 	local areas = {}
 	local n = math.min(#points, 400)
 	local group, queue = {}, {}
@@ -3639,7 +3646,7 @@ function MV.Areas(id, points, w, h)
 			areas[#areas + 1] = { x = cx, y = cy, r = math.max(AREA_MIN_R, r + AREA_PAD), count = #members, poly = poly }
 		end
 	end
-	ST.areaCache[id] = { points = points, w = w, areas = areas }
+	ST.areaCache[id] = { points = points, w = w, link = AREA_LINK, areas = areas }
 	return areas
 end
 
@@ -3862,10 +3869,17 @@ function MV.UWHide()
 	for i = 1, #uwPolys do for _, t in ipairs(uwPolys[i]) do t:Hide() end end
 	MV.mapHits = nil
 end
-function MV.UWDraw(view)
-	if not (cfg.worldArea and cfg.mapAreas ~= false and view and view.canvas and view.ToCanvas) then return MV.UWHide() end
+function MV.UWDrawInner(view)
+	local stat = MV.uwStat
+	stat.why = nil
+	if not (cfg.worldArea and cfg.mapAreas ~= false and view and view.canvas and view.ToCanvas) then
+		stat.why = ("aus: worldArea=%s, mapAreas=%s"):format(tostring(cfg.worldArea), tostring(cfg.mapAreas))
+		return MV.UWHide()
+	end
 	local list, mapID, w, h = MV.QuestAreaList()
-	if not list then return MV.UWHide() end
+	if not list then stat.why = "keine Zonenkarte (ZoneMap)"; return MV.UWHide() end
+	stat.areas, stat.mapID, stat.toCanvas = 0, mapID, nil
+	for _, q in ipairs(list) do stat.areas = stat.areas + #q.areas end
 	if not MV.uwLayer or MV.uwLayer:GetParent() ~= view.canvas then
 		MV.uwLayer = MV.FrameUnder(view.canvas)
 		MV.uwLayer:SetAllPoints(view.canvas)
@@ -3900,14 +3914,668 @@ function MV.UWDraw(view)
 			end
 		end
 	end
+	stat.drawn = used
+	if used == 0 and stat.areas > 0 then
+		local a = list[1] and list[1].areas[1]
+		local x, y = view.ToCanvas(mapID, (a and a.x or 50) / 100, (a and a.y or 50) / 100)
+		stat.why = "Gebiete da, aber keine gezeichnet; ToCanvas(" .. tostring(mapID) .. ") = " .. tostring(x) .. ", " .. tostring(y)
+	end
 	MV.mapHits = used > 0 and hits or nil
 	for i = used + 1, #uwPolys do for _, t in ipairs(uwPolys[i]) do t:Hide() end end
+end
+-- UnrealWorld schaltet eine Ebene nach dem ersten Fehler ihrer draw-Funktion dauerhaft ab (bis /reload): darum wird jeder Fehler hier abgefangen
+-- und nur gemerkt (MV.uwStat, siehe /sqh uw)
+MV.uwStat = { calls = 0, drawn = 0 }
+function MV.UWDraw(view)
+	local st = MV.uwStat
+	st.calls, st.at = st.calls + 1, GetTime()
+	local ok, err = pcall(MV.UWDrawInner, view)
+	if not ok then st.err = tostring(err) end
+	if MV.Avail and MV.Avail.PatrolUW then pcall(MV.Avail.PatrolUW, view) end
 end
 function MV.RegisterUW()
 	local uw = _G.UnrealWorldAPI
 	if MV.uwRegistered or not (uw and uw.RegisterLayer) then return end
 	MV.uwRegistered = true
 	pcall(uw.RegisterLayer, "SexyQuestHelper", MV.UWDraw, MV.UWHide)
+end
+
+-- Annehmbare Quests (Einstellung availQuests): ein gelbes "!" an jedem NPC und Objekt, bei dem du eine Quest annehmen könntest (Vorquest
+-- erledigt, Stufe, Volk und Klasse passen, nicht grau, nicht wiederholbar). Die Startpunkte je Zone liest ein Durchlauf über alle Quests von
+-- QuestieDB, verteilt auf mehrere Bilder; danach filtert nur noch die Prüfung "kann ich sie annehmen" (gemerkt, 20 s).
+do
+	local AV = { maps = {}, elig = {}, zone = {}, pool = {} }
+	MV.Avail = AV
+	local PER_TICK, MAX_SPOTS, SPAWN_GAP = 300, 6, 28   -- SPAWN_GAP: Abstand (Prozent der Karte, x mal 1,5) zwischen zwei Orten desselben NPCs, wie bei Questie
+	local ICON, ICON_REP, ICON_TURN = "Interface\\GossipFrame\\AvailableQuestIcon", "Interface\\GossipFrame\\DailyQuestIcon", "Interface\\GossipFrame\\ActiveQuestIcon"
+
+	-- Nach dem Gespräch korrigieren (wie Questie): bietet ein NPC eine Tages- oder Wochenquest, die wir ihm zuschreiben, beim Ansprechen nicht an,
+	-- gilt sie bis zum nächsten Tageswechsel als nicht annehmbar (SexyQuestHelperDB.availHidden[Quest] = Ablaufzeit). Eine angebotene Quest gilt wieder.
+	function AV.Hidden(id)
+		local h = SexyQuestHelperDB and SexyQuestHelperDB.availHidden
+		local t = h and h[id]
+		return t and t > GetServerTime() or false
+	end
+
+	-- Event-Quests (EventQuests.lua, aus den Listen von Questie erzeugt): nur im Zeitraum ihres Events. Servermonat, -tag und -zeit wie im Spielkalender.
+	local function Within(r)   -- r = { Startmonat, -tag, -stunde, -minute, Endmonat, -tag, -stunde, -minute }
+		local t = C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime and C_DateAndTime.GetCurrentCalendarTime()
+		local m, d, h, mi
+		if t then m, d, h, mi = t.month, t.monthDay, t.hour, t.minute else local n = date("*t"); m, d, h, mi = n.month, n.day, n.hour, n.min end
+		local cur = m * 1000000 + d * 10000 + h * 100 + mi
+		local from = r[1] * 1000000 + r[2] * 10000 + r[3] * 100 + r[4]
+		local to = r[5] * 1000000 + r[6] * 10000 + r[7] * 100 + r[8]
+		if from <= to then return cur >= from and cur <= to end
+		return cur >= from or cur <= to   -- über den Jahreswechsel
+	end
+	-- Darkmoon-Jahrmarkt: steht in den Symbolen des Spielkalenders (wie bei Questie die Bilder 235446 bis 235448), 60 s gemerkt
+	local function DarkmoonOn()
+		local c = AV.dmf
+		if not c then c = {}; AV.dmf = c end
+		if c.at and GetTime() - c.at < 60 then return c.on end
+		c.on, c.at = false, GetTime()
+		pcall(function()
+			local t = C_DateAndTime.GetCurrentCalendarTime()
+			for i = 1, C_Calendar.GetNumDayEvents(0, t.monthDay) do
+				local e = C_Calendar.GetHolidayInfo(0, t.monthDay, i)
+				if e and (e.texture == 235446 or e.texture == 235447 or e.texture == 235448) then c.on = true end
+			end
+		end)
+		return c.on
+	end
+	local function EventOn(name)
+		local E = _G.SexyQuestHelperEvents
+		if name == "Darkmoon Faire" then return DarkmoonOn() end
+		local r = E.dates[name]
+		if name == "Lunar Festival" then r = E.lunar[date("%y")] end
+		return r and Within(r) or false
+	end
+	-- Darf die Quest jetzt angeboten werden? (Keine Event-Quest: ja.)
+	function AV.EventAllows(id)
+		local E = _G.SexyQuestHelperEvents
+		if E and E.hidden then
+			if not AV.hiddenSet then
+				AV.hiddenSet = {}
+				for _, qid in ipairs(E.hidden) do AV.hiddenSet[qid] = true end
+			end
+			if AV.hiddenSet[id] then return false end   -- nicht im Spiel (Datenbankfehler, Duplikat, spätere Phase ...)
+		end
+		local q = E and E.quests[id]
+		if q == nil then return true end
+		if q == false then return false end
+		if type(q) == "string" then return EventOn(q) end
+		return EventOn(q[1]) and Within({ q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9] }) and true or false
+	end
+
+	local function Eligible(id)
+		local c = AV.elig[id]
+		local now = GetTime()
+		if c and now - c.t < 20 then return c.v end
+		local v = false
+		pcall(function()
+			if not AV.EventAllows(id) then return end   -- Event-Quest außerhalb ihres Events
+			local get = QuestDB.Get
+			-- wiederholbar (specialFlags 1): nur mit der Einstellung; "schon erledigt" gilt dann nur für Tages- und Wochenquests (heute erledigt)
+			-- Tages- und Wochenquests tragen oft nur das Flag "daily/weekly" (questFlags), nicht "wiederholbar" (specialFlags): beides zählt
+			local fl = tonumber(get(id, "questFlags")) or 0
+			local learned = SexyQuestHelperDB and SexyQuestHelperDB.availDaily
+			local daily = fl % 8192 >= 4096 or fl % 65536 >= 32768 or (learned and learned[id]) and true or false   -- auch: vom Spiel beim Ansprechen als täglich gemeldet
+			local repeatable = daily or (bit and bit.band and bit.band(tonumber(get(id, "specialFlags")) or 0, 1) == 1)
+			-- Quests ohne Flags in der Datenbank (neue Quests von Forever): das Spiel selbst fragen, falls es die Quest schon kennt
+			if not repeatable and fl == 0 and C_QuestLog and C_QuestLog.IsRepeatableQuest then
+				local okR, isRep = pcall(C_QuestLog.IsRepeatableQuest, id)
+				if okR and isRep == true then repeatable = true; daily = true end
+			end
+			if repeatable and not cfg.availRep then return end
+			local done = IsDone(id)
+			if repeatable then done = done and daily end
+			if done or IsActive(id) or AV.Hidden(id) or CanAcceptByQuestieDB(id) ~= true then return end
+			if bit and bit.band then
+				local races, classes = tonumber(get(id, "requiredRaces")) or 0, tonumber(get(id, "requiredClasses")) or 0
+				if races > 0 then
+					local _, _, raceId = UnitRace("player")
+					if raceId and bit.band(races, 2 ^ (raceId - 1)) == 0 then return end
+				end
+				if classes > 0 then
+					local _, _, classId = UnitClass("player")
+					if classId and bit.band(classes, 2 ^ (classId - 1)) == 0 then return end
+				end
+			end
+			local ql = tonumber(get(id, "questLevel")) or 0
+			local level = UnitLevel("player")
+			local green = GetQuestGreenRange and GetQuestGreenRange() or 8
+			local gray = false
+			if ql > 0 and ql < level - green then   -- graue Quest: nur mit der Einstellung "Graue Quests auch zeigen"
+				if not cfg.availLow then return end
+				gray = true
+			end
+			-- weitere Bedingungen wie Questies IsDoable (Eltern- und Brotkrumenquests, Höchststufe, Zauber)
+			local function Num(k) local n = tonumber(get(id, k)); return n and n ~= 0 and n or nil end
+			local maxLevel, parent, crumb, off, untilQ, startQ, spell = Num("requiredMaxLevel"), Num("parentQuest"), Num("breadcrumbForQuestId"),
+				Num("disabledByQuest"), Num("availableUntilCompleted"), Num("availableStartingWith"), Num("requiredSpell")
+			if maxLevel and level > maxLevel then return end
+			if parent and not IsActive(parent) then return end              -- Teilquest: nur, wenn die Hauptquest im Log steht
+			if crumb and (IsDone(crumb) or IsActive(crumb)) then return end  -- Brotkrumenquest: das Ziel ist schon erledigt oder im Log
+			local crumbs = get(id, "breadcrumbs")
+			if type(crumbs) == "table" then for _, b in ipairs(crumbs) do if IsActive(b) then return end end end
+			if off and IsActive(off) then return end
+			if untilQ and IsDone(untilQ) then return end
+			if startQ and not IsDone(startQ) and not IsActive(startQ) then return end
+			if spell and IsSpellKnown then
+				local known = IsSpellKnown(math.abs(spell))
+				if (spell > 0 and not known) or (spell < 0 and known) then return end
+			end
+			v = gray and "gray" or (repeatable and "rep" or true)
+		end)
+		AV.elig[id] = { v = v, t = now }
+		return v
+	end
+
+	-- Orte eines NPCs: nur solche mit genug Abstand (wie Questies spawnFilterDistance), als eigene Kopien (die Datenbank ist schreibgeschützt)
+	local function Spread(pts)
+		local spots = {}
+		for _, c in ipairs(pts) do
+			local far = true
+			for _, k in ipairs(spots) do
+				local dx, dy = (c[1] - k[1]) * 1.5, c[2] - k[2]
+				if dx * dx + dy * dy < SPAWN_GAP * SPAWN_GAP then far = false; break end
+			end
+			if far and #spots < MAX_SPOTS then spots[#spots + 1] = { c[1], c[2] } end
+		end
+		return spots
+	end
+
+	-- Startpunkte der Zone sammeln (ein Eintrag je NPC/Objekt mit seinen Orten, Patrouillenwegen und allen Quests, die dort beginnen)
+	local function Build(mapID)
+		local st = { pins = {}, done = false }
+		AV.maps[mapID] = st
+		if not HasQuestieDB() then st.done = true; return st end
+		local info = C_Map.GetMapInfo(mapID)
+		local wanted = Wanted(mapID, info and info.name)
+		local ids = QuestDB.GetAllIds()
+		local n, i, spots = #ids, 1, {}
+		local faction = UnitFactionGroup("player")
+		local function Step()
+			local stop = math.min(n, i + PER_TICK - 1)
+			for k = i, stop do
+				local id = ids[k]
+				pcall(function()
+					local by = QuestDB.Get(id, "startedBy")
+					if type(by) ~= "table" then return end
+					for kind = 1, 2 do
+						for _, eid in ipairs(by[kind] or {}) do
+							local key = (kind == 1 and "c" or "o") .. eid
+							local pin = spots[key]
+							if pin == nil then
+								pin = false
+								local db = kind == 1 and NpcDB or ObjectDB
+								local pts = {}
+								-- NPCs der Gegenfraktion (feindlich) geben keine Quests
+								local ff = kind == 1 and db.Get(eid, "friendlyToFaction") or nil
+								if not ((ff == "H" and faction == "Alliance") or (ff == "A" and faction == "Horde")) then
+									AddSpawns(pts, db.Get(eid, "spawns"), wanted)
+								end
+								if #pts > 0 then
+									pin = { key = key, name = db.Get(eid, "name"), spots = Spread(pts), quests = {} }
+									-- Patrouillenweg (nur NPCs): Wege in dieser Zone, als Linien beim Überfahren des Symbols
+									local wp = kind == 1 and db.Get(eid, "waypoints") or nil
+									if type(wp) == "table" then
+										local paths = {}
+										for areaId, list in pairs(wp) do
+											if type(list) == "table" and AreaMatches(areaId, wanted) then
+												for _, path in ipairs(list) do
+													if type(path) == "table" and #path > 1 and #paths < 4 then paths[#paths + 1] = path end
+												end
+											end
+										end
+										if #paths > 0 then
+											pin.paths = paths
+											-- Beweglicher Questgeber: in den Daten stehen seine Wegpunkte als viele Orte. Ein Symbol am Anfang reicht, der Weg
+											-- erscheint beim Überfahren als Linien (wie bei Questie)
+											if #pin.spots > 1 then pin.spots = { pin.spots[1] } end
+										end
+									end
+									st.pins[#st.pins + 1] = pin
+								end
+								spots[key] = pin
+							end
+							if pin then pin.quests[#pin.quests + 1] = id end
+						end
+					end
+				end)
+			end
+			i = stop + 1
+			if i <= n then C_Timer.After(0, Step) else st.done = true; st.vis = nil end
+		end
+		Step()
+		return st
+	end
+
+	-- Ist der Ort erkundet? (Einstellung availExplored; wie Questie über C_MapExplorationInfo; 30 s gemerkt, Fehler gelten als erkundet)
+	local function Explored(mapID, s)
+		if s.exAt and GetTime() - s.exAt < 30 then return s.ex end
+		local ok, res = pcall(function()
+			local api = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredAreaIDsAtPosition
+			if not api then return true end
+			return api(mapID, CreateVector2D(s[1] / 100, s[2] / 100)) ~= nil
+		end)
+		s.ex, s.exAt = (not ok) or res and true or false, GetTime()
+		return s.ex
+	end
+	local function Shown(mapID, spots)
+		if not cfg.availExplored then return spots end
+		local out = {}
+		for _, s in ipairs(spots) do if Explored(mapID, s) then out[#out + 1] = s end end
+		return out
+	end
+
+	local RANK = { avail = 3, rep = 2, gray = 1 }
+
+	-- Sichtbare Einträge der Karte (1 s gemerkt): NPCs mit mindestens einer annehmbaren Quest ("!") und, mit availTurn, die Abgabe-NPCs fertiger Quests ("?")
+	function AV.Visible(mapID)
+		if not (HasQuestieDB() and (cfg.availQuests or cfg.availTurn)) then return nil end
+		local st = AV.maps[mapID]
+		if not st or (st.stub and cfg.availQuests) then
+			if cfg.availQuests then st = Build(mapID) else st = { pins = {}, done = true, stub = true }; AV.maps[mapID] = st end
+		end
+		local now = GetTime()
+		if st.vis and now - st.visAt < 1 then return st.vis end
+		local vis = {}
+		AV.byKey = AV.byKey or {}
+		if cfg.availQuests then
+			for _, pin in ipairs(st.pins) do
+				local qs, kind
+				for _, id in ipairs(pin.quests) do
+					local e = Eligible(id)
+					if e then
+						qs = qs or {}
+						qs[#qs + 1] = id
+						local k = e == "gray" and "gray" or e == "rep" and "rep" or "avail"
+						if not kind or RANK[k] > RANK[kind] then kind = k end
+					end
+				end
+				if qs then
+					local spots = Shown(mapID, pin.spots)
+					if #spots > 0 then
+						local v = { key = pin.key, name = pin.name, spots = spots, quests = qs, kind = kind, gray = kind == "gray", paths = pin.paths, map = mapID }
+						vis[#vis + 1] = v
+						AV.byKey[pin.key] = v
+					end
+				end
+			end
+		end
+		-- Gleichnamige NPCs mit denselben Quests (Kopien eines beweglichen Questgebers in den Daten) gelten als einer: ein Eintrag, die Orte weit genug auseinander
+		do
+			local seenBy, merged = {}, {}
+			for _, v in ipairs(vis) do
+				local k = tostring(v.name) .. ":" .. table.concat(v.quests, ",")
+				local first = seenBy[k]
+				if first then
+					for _, sp in ipairs(v.spots) do first.spots[#first.spots + 1] = sp end
+					first.paths = first.paths or v.paths
+				else
+					seenBy[k] = v
+					merged[#merged + 1] = v
+				end
+			end
+			for _, v in ipairs(merged) do
+				if #v.spots > 1 then v.spots = Spread(v.spots) end
+				if v.paths and #v.spots > 1 then v.spots = { v.spots[1] } end
+			end
+			vis = merged
+		end
+		if cfg.availTurn then
+			local info = C_Map.GetMapInfo(mapID)
+			local wanted = Wanted(mapID, info and info.name)
+			for id in pairs(myLogIds) do
+				if not IsQuestHidden(id) and MV.InLog(id) and ((myProgress[id] and myProgress[id].ready) or MV.IsReady(id)) then
+					local c = MV.TurnIn(id, mapID, wanted)
+					if c and #c.points > 0 then
+						local spots = Shown(mapID, Spread(c.points))
+						if #spots > 0 then
+							local v = { key = "t" .. id, name = c.name or QuestName(id), spots = spots, quests = { id }, kind = "turn", turn = true, map = mapID }
+							vis[#vis + 1] = v
+							AV.byKey[v.key] = v
+						end
+					end
+				end
+			end
+		end
+		st.vis, st.visAt = vis, now
+		return vis
+	end
+
+	function AV.TexOf(v) return v.turn and ICON_TURN or v.kind == "rep" and ICON_REP or ICON end
+
+	function AV.Hide(tag)
+		for _, t in ipairs(AV.pool[tag] or {}) do t:Hide() end
+	end
+
+	-- Symbole zeichnen: place(xp, yp) -> x, y [, Deckkraft] (Versatz zum Ankerpunkt, y nach oben positiv) oder nil; hits bekommt je Symbol ein Quadrat für die Maus
+	function AV.Draw(tag, layer, anchor, point, mapID, place, size, hits)
+		local list = AV.pool[tag]
+		if not list then list = {}; AV.pool[tag] = list end
+		local used = 0
+		for _, v in ipairs(AV.Visible(mapID) or {}) do
+			for _, s in ipairs(v.spots) do
+				local x, y, fade = place(s[1], s[2])
+				if x then
+					used = used + 1
+					local t = list[used]
+					if not t then
+						t = layer:CreateTexture(nil, "OVERLAY")
+						list[used] = t
+					end
+					local tex = AV.TexOf(v)
+					if t.cur ~= tex then t:SetTexture(tex); t.cur = tex end
+					t:SetSize(size, size)
+					t:SetDesaturated(v.gray and true or false)
+					t:SetAlpha((v.gray and 0.7 or 1) * (fade or 1))
+					t:ClearAllPoints()
+					t:SetPoint("CENTER", anchor, point, x, y)
+					t:Show()
+					if hits then
+						local h = size / 2
+						hits[#hits + 1] = { id = v.key, pts = { x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h } }
+					end
+				end
+			end
+		end
+		for i = used + 1, #list do list[i]:Hide() end
+	end
+
+	-- Zonenkarte des Spielers, 1 s gemerkt
+	function AV.PlayerZone()
+		local z, now = AV.zone, GetTime()
+		if not z.at or now - z.at > 1 then
+			z.id = ZoneMap()
+			z.at = now
+		end
+		return z.id
+	end
+
+	-- Text für den Tooltip: Name, darunter die Quests ("[Stufe] Name"; bei "?" die fertigen); drittes Ergebnis: das Zeichen vor dem Namen
+	function AV.Lines(key)
+		local v = AV.byKey and AV.byKey[key]
+		if not v then return nil end
+		local lines = {}
+		for _, id in ipairs(v.quests) do
+			if v.turn then
+				lines[#lines + 1] = QuestName(id)
+			else
+				local ok, name, ql = pcall(function() return QuestDB.Get(id, "name"), QuestDB.Get(id, "questLevel") end)
+				name = ok and name or ("Quest " .. id)
+				lines[#lines + 1] = (ql and tonumber(ql) and tonumber(ql) > 0) and ("[" .. ql .. "] " .. name) or name
+			end
+		end
+		return v.name or "?", lines, v.turn and "?" or "!"
+	end
+
+	-- Patrouillenweg (Linien) des Symbols unter der Maus, wie bei Polestar: auf der Weltkarte als Linien auf der Kartenfläche, mit UnrealWorld auf dessen Fläche
+	AV.lineLayers = {}
+	local function LineLayer(tag, canvas, level)
+		local f = AV.lineLayers[tag]
+		if not f then f = MV.FrameUnder(canvas); AV.lineLayers[tag] = f end
+		if f:GetParent() ~= canvas then f:SetParent(canvas) end
+		f:SetAllPoints(canvas)
+		f:SetFrameLevel(level)
+		return f
+	end
+	function AV.HideLines(tag)
+		for _, l in ipairs(AV.pool["lines" .. tag] or {}) do l:Hide() end
+	end
+	local function DrawLines(tag, layer, anchor, place, thick)
+		local list = AV.pool["lines" .. tag]
+		if not list then list = {}; AV.pool["lines" .. tag] = list end
+		local used = 0
+		local h = AV.hoverIcon
+		for _, path in ipairs(h and h.paths or {}) do
+			local px, py
+			for i = 1, math.min(#path, 80) do
+				local c = path[i]
+				local x, y = place(c[1], c[2], h.map)
+				if x and px then
+					used = used + 1
+					local l = list[used]
+					if not l then
+						l = layer:CreateLine(nil, "OVERLAY")
+						l:SetColorTexture(0.94, 0.75, 0.29, 0.9)
+						list[used] = l
+					end
+					l:SetThickness(thick)
+					l:SetStartPoint("TOPLEFT", anchor, px, py)
+					l:SetEndPoint("TOPLEFT", anchor, x, y)
+					l:Show()
+				end
+				px, py = x, y
+			end
+		end
+		for i = used + 1, #list do list[i]:Hide() end
+	end
+	-- Weltkarte ohne UnrealWorld (auch mit OpenMap)
+	function AV.PatrolMap()
+		local map = _G.WorldMapFrame
+		local h = AV.hoverIcon
+		local canvas = map and map:IsShown() and h and h.paths and ((map.GetCanvas and map:GetCanvas()) or (map.ScrollContainer and map.ScrollContainer.Child))
+		if not canvas or MV.UWActive() then return AV.HideLines("map") end
+		local O = OpenMapProjector()
+		local cw, ch = canvas:GetWidth(), canvas:GetHeight()
+		local ratio = canvas:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		local layer = LineLayer("map", canvas, canvas:GetFrameLevel() + 6)
+		DrawLines("map", layer, canvas, function(xp, yp, mapID)
+			if not O then return xp / 100 * cw, -yp / 100 * ch end
+			local c, pos = C_Map.GetWorldPosFromMapPos(mapID, CreateVector2D(xp / 100, yp / 100))
+			if not c or not pos then return nil end
+			local ok, u, v = pcall(O.CanvasFromWorldPos, c, pos.x, pos.y)
+			if ok and type(u) == "number" and type(v) == "number" then return u * cw, -v * ch end
+		end, 2 / math.max(0.05, ratio))
+	end
+	-- UnrealWorld: wird aus MV.UWDraw mit der Ansicht gerufen
+	function AV.PatrolUW(view)
+		local h = AV.hoverIcon
+		if not (h and h.paths and view and view.canvas and view.ToCanvas) then return AV.HideLines("uw") end
+		local layer = LineLayer("uw", view.canvas, (view.level or 1) + 5)
+		DrawLines("uw", layer, view.canvas, function(xp, yp, mapID)
+			local x, y = view.ToCanvas(mapID, xp / 100, yp / 100)
+			if x then return x, -y end
+		end, 2 * (view.px or 1))
+	end
+	local function PatrolRefresh()
+		pcall(AV.PatrolMap)
+		local uw = _G.UnrealWorldAPI
+		if uw and uw.Refresh and MV.UWActive() then pcall(uw.Refresh) end
+	end
+
+	-- Weltkarte (auch mit UnrealWorld und OpenMap): die Symbole kommen über HereBeDragons-Pins, wie bei CozyFire und GatherLite. Die Bibliothek
+	-- hängt sie an die Karte, setzt sie an die richtige Stelle und lässt UnrealWorld sie auf seine Fläche übernehmen.
+	local function Enter(self)
+		AV.hoverIcon = self
+		if self.paths then PatrolRefresh() end
+		local name, lines, mark = AV.Lines(self.key)
+		if not name then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:AddLine((mark or "!") .. " " .. tostring(name), 1, 0.82, 0.3)
+		for _, text in ipairs(lines or {}) do GameTooltip:AddLine(text, 0.9, 0.87, 0.78, true) end
+		GameTooltip:Show()
+	end
+	local function Leave(self)
+		GameTooltip:Hide()
+		if AV.hoverIcon == self then
+			AV.hoverIcon = nil
+			if self.paths then PatrolRefresh() end
+		end
+	end
+	local function NewIcon()
+		local f = CreateFrame("Frame", nil, UIParent)
+		f:SetSize(16, 16)
+		local t = f:CreateTexture(nil, "OVERLAY")
+		t:SetAllPoints()
+		t:SetTexture(ICON)
+		f.tex = t
+		f:EnableMouse(true)
+		f:SetScript("OnEnter", Enter)
+		f:SetScript("OnLeave", Leave)
+		return f
+	end
+	AV.free, AV.built = {}, {}
+	-- Symbole einer Zone neu setzen, wenn sich die Liste geändert hat
+	function AV.Sync(mapID, vis)
+		local P = LibStub("HereBeDragons-Pins-2.0", true)
+		if not P then return end
+		local keys = {}
+		for _, v in ipairs(vis or {}) do keys[#keys + 1] = v.key .. (v.kind or "") .. #v.spots end
+		local sig = table.concat(keys, ",")
+		local cur = AV.built[mapID]
+		if cur and cur.sig == sig then return end
+		for _, f in ipairs(cur and cur.icons or {}) do
+			P:RemoveWorldMapIcon("SexyQuestHelper", f)
+			f:Hide()
+			AV.free[#AV.free + 1] = f
+		end
+		cur = { sig = sig, icons = {} }
+		AV.built[mapID] = cur
+		for _, v in ipairs(vis or {}) do
+			for _, s in ipairs(v.spots) do
+				local f = table.remove(AV.free) or NewIcon()
+				f.key, f.paths, f.map = v.key, v.paths, mapID
+				f.tex:SetTexture(AV.TexOf(v))
+				f.tex:SetDesaturated(v.gray and true or false)
+				f:SetAlpha(v.gray and 0.7 or 1)
+				if P:AddWorldMapIconMap("SexyQuestHelper", f, mapID, s[1] / 100, s[2] / 100, 0, "PIN_FRAME_LEVEL_TOPMOST") then
+					cur.icons[#cur.icons + 1] = f
+				else
+					AV.free[#AV.free + 1] = f
+				end
+			end
+		end
+	end
+	-- 0,4-s-Takt (solange die Karte offen ist oder Symbole stehen): Liste der angezeigten und der eigenen Zone aktuell halten, bei "aus" alles wegnehmen
+	function MV.AvailTick()
+		if not (cfg.availQuests or cfg.availTurn) then
+			if next(AV.built) then
+				local P = LibStub("HereBeDragons-Pins-2.0", true)
+				if P then P:RemoveAllWorldMapIcons("SexyQuestHelper") end
+				for _, cur in pairs(AV.built) do for _, f in ipairs(cur.icons) do f:Hide(); AV.free[#AV.free + 1] = f end end
+				AV.built = {}
+				AV.hoverIcon = nil
+				AV.HideLines("map")
+			end
+			return
+		end
+		local map = _G.WorldMapFrame
+		local ids = { AV.PlayerZone() }
+		if map and map:IsShown() and map.GetMapID then ids[#ids + 1] = map:GetMapID() end
+		for _, mapID in ipairs(ids) do
+			local info = mapID and C_Map.GetMapInfo(mapID)
+			if info and info.mapType == ZONE_MAPTYPE then AV.Sync(mapID, AV.Visible(mapID)) end
+		end
+		if AV.hoverIcon and not AV.hoverIcon:IsVisible() then AV.hoverIcon = nil end   -- Symbol weg (Karte zu), während die Maus darüber war
+		pcall(AV.PatrolMap)
+	end
+
+	-- Minimap: Symbole im Sichtkreis um dich (wie die Gebiete: Meter Unterschied im Maßstab der Minimap, mit drehender Minimap gedreht).
+	-- Wie bei Questie: weit weg blasser, und ganz nah (direkt unter dir) ebenfalls.
+	function MV.MiniAvail()
+		local mapID = (cfg.availQuests or cfg.availTurn) and Minimap:IsVisible() and MV.miniLayer and AV.PlayerZone()
+		local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
+		local px, py
+		if pos then px, py = pos:GetXY() end
+		if not (px and py) or (px == 0 and py == 0) then return AV.Hide("mini") end
+		local w, h = MV.MapSize(mapID)
+		local radius = MV.MinimapRadius()
+		local k = Minimap:GetWidth() / (2 * radius)
+		local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
+		local facing = rotate and GetPlayerFacing and GetPlayerFacing() or 0
+		local cs, sn = math.cos(facing), math.sin(facing)
+		local hits = MV.miniHits or {}
+		AV.Draw("mini", MV.miniLayer, Minimap, "CENTER", mapID, function(xp, yp)
+			local x, y = (xp / 100 - px) * w, -(yp / 100 - py) * h
+			if rotate then x, y = x * cs + y * sn, -x * sn + y * cs end
+			local d = math.sqrt(x * x + y * y)
+			if d >= radius then return nil end
+			local fade = 1
+			if d < 12 then fade = 0.4 + 0.6 * d / 12
+			elseif d > radius * 0.7 then fade = 1 - 0.5 * (d / radius - 0.7) / 0.3 end
+			return x * k, y * k, fade
+		end, 16, hits)
+		MV.miniHits = #hits > 0 and hits or nil
+	end
+
+	-- Gespräch mit einem NPC (GOSSIP_SHOW): was er anbietet oder schon im Log hat, gilt wieder; Tages- und Wochenquests, die wir ihm zuschreiben und die
+	-- fehlen, werden bis zum Tageswechsel ausgeblendet. Nur, wenn die Liste vollständig ist (jede Quest mit Nummer).
+	local function Daily(id)
+		local f = tonumber(QuestDB.Get(id, "questFlags")) or 0
+		return f % 8192 >= 4096 or f % 65536 >= 32768
+	end
+	local function ResetEnd()
+		local secs = (C_DateAndTime and C_DateAndTime.GetSecondsUntilDailyReset and C_DateAndTime.GetSecondsUntilDailyReset())
+			or (GetQuestResetTime and GetQuestResetTime()) or 3600
+		return GetServerTime() + secs
+	end
+	local function Restore(id)
+		local h = SexyQuestHelperDB.availHidden
+		if h and h[id] then h[id] = nil; AV.elig[id] = nil end
+	end
+	local talk = CreateFrame("Frame")
+	talk:RegisterEvent("GOSSIP_SHOW")
+	talk:RegisterEvent("QUEST_DETAIL")
+	talk:SetScript("OnEvent", function(_, event)
+		pcall(function()
+			if not (cfg.availQuests and HasQuestieDB()) then return end
+			local function Learn(id)   -- das Spiel nennt eine Tages- oder Wochenquest erst beim Ansprechen: merken, auch wenn die Datenbank es nicht weiß
+				SexyQuestHelperDB.availDaily = SexyQuestHelperDB.availDaily or {}
+				if not SexyQuestHelperDB.availDaily[id] then SexyQuestHelperDB.availDaily[id] = true; AV.elig[id] = nil end
+			end
+			if event == "QUEST_DETAIL" then
+				local id = GetQuestID and GetQuestID()
+				if id and id > 0 then
+					Restore(id)
+					if (QuestIsDaily and QuestIsDaily()) or (QuestIsWeekly and QuestIsWeekly()) then Learn(id) end
+					AV.Reset()
+				end
+				return
+			end
+			local api = C_GossipInfo
+			if not (api and api.GetAvailableQuests and api.GetActiveQuests) then return end
+			local offered = {}
+			for _, list in ipairs({ api.GetAvailableQuests(), api.GetActiveQuests() }) do
+				for _, q in ipairs(list) do
+					local id = q.questID
+					if type(id) ~= "number" or id <= 0 then return end   -- Liste unvollständig: nichts ableiten
+					offered[id] = true
+					Restore(id)
+					if (tonumber(q.frequency) or 0) > 0 then Learn(id) end   -- 1 = täglich, 2 = wöchentlich
+				end
+			end
+			local guid = UnitGUID("npc")
+			if not guid or (issecretvalue and issecretvalue(guid)) then AV.Reset(); return end
+			local kind, _, _, _, _, npcId = strsplit("-", guid)
+			npcId = (kind == "Creature" or kind == "Vehicle") and tonumber(npcId) or nil
+			if npcId then
+				local key = "c" .. npcId
+				for _, st in pairs(AV.maps) do
+					for _, pin in ipairs(st.pins) do
+						if pin.key == key then
+							for _, id in ipairs(pin.quests) do
+								if not offered[id] and Daily(id) and Eligible(id) then
+									SexyQuestHelperDB.availHidden = SexyQuestHelperDB.availHidden or {}
+									SexyQuestHelperDB.availHidden[id] = ResetEnd()
+									AV.elig[id] = nil
+								end
+							end
+						end
+					end
+				end
+			end
+			AV.Reset()
+		end)
+	end)
+
+	-- Ändert sich der Quest-Stand (MV.InvalidateAreas), sind die gemerkten Prüfungen veraltet
+	function AV.Reset()
+		AV.elig = {}
+		for _, st in pairs(AV.maps) do st.vis = nil end
+	end
 end
 
 -- Kreise auf der Minimap (Einstellung minimapAreas): die Minimap zeigt einen Umkreis um den Spieler; ein Gebiet liegt dort, wo seine Mitte
@@ -3932,7 +4600,7 @@ end
 local MINI_RIM, MINI_FILL, MINI_EDGE = 1.5, 0.16, 0.85
 local miniPolys, miniList, miniListAt, miniTick = {}, nil, 0, 0
 -- Gebietsliste der Minimap verwerfen (nächster Durchlauf rechnet neu); gerufen, wenn sich ein Quest-Stand ändert
-function MV.InvalidateAreas() miniList = nil; miniTick = 0; MV.areaRev = (MV.areaRev or 0) + 1 end
+function MV.InvalidateAreas() miniList = nil; miniTick = 0; MV.areaRev = (MV.areaRev or 0) + 1; if MV.Avail then MV.Avail.Reset() end end
 local vx, vy, ix, iy = {}, {}, {}, {}   -- Umriss und nach innen versetzter Umriss (Einheiten um die Mitte, y nach oben)
 MV.polyX, MV.polyY = vx, vy   -- Eckpunkte, die der Aufrufer vor MV.DrawPoly füllt
 local function MiniPiece(entry, n, layer)
@@ -4052,6 +4720,7 @@ local function MiniUpdate(self, elapsed)
 	for i = used + 1, #miniPolys do
 		for _, t in ipairs(miniPolys[i]) do t:Hide() end
 	end
+	pcall(MV.MiniAvail)   -- annehmbare Quests (Einstellung availQuests)
 end
 
 do
@@ -4110,11 +4779,17 @@ local function ShowAreaTip(owner, ids)
 	GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
 	for n, id in ipairs(ids) do
 		if n > 1 then GameTooltip:AddLine(" ") end
-		GameTooltip:AddLine(QuestName(id), 1, 0.82, 0.3)
-		local p = myProgress[id]
-		for _, text in ipairs(p and p.objs or {}) do GameTooltip:AddLine(tostring(text), 0.9, 0.87, 0.78, true) end
+		if type(id) == "string" then   -- annehmbare Quests (Symbol "!")
+			local name, lines, mark = MV.Avail.Lines(id)
+			GameTooltip:AddLine((mark or "!") .. " " .. tostring(name), 1, 0.82, 0.3)
+			for _, text in ipairs(lines or {}) do GameTooltip:AddLine(text, 0.9, 0.87, 0.78, true) end
+		else
+			GameTooltip:AddLine(QuestName(id), 1, 0.82, 0.3)
+			local p = myProgress[id]
+			for _, text in ipairs(p and p.objs or {}) do GameTooltip:AddLine(tostring(text), 0.9, 0.87, 0.78, true) end
+		end
 	end
-	if owner == MV.mapLayer then GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6) end
+	if owner == MV.mapLayer and type(ids[1]) ~= "string" then GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6) end
 	GameTooltip:Show()
 end
 
@@ -4149,12 +4824,20 @@ function MV.ShowMiniTip(ids)
 		local lines = {}
 		for n, id in ipairs(ids) do
 			if n > 1 then lines[#lines + 1] = "" end
-			lines[#lines + 1] = "|cffffd24d" .. tostring(QuestName(id)) .. "|r"
-			local p = myProgress[id]
-			for _, text in ipairs(p and p.objs or {}) do lines[#lines + 1] = "|cffe6ddc7" .. tostring(text) .. "|r" end
+			if type(id) == "string" then   -- annehmbare Quests (Symbol "!")
+				local name, texts, mark = MV.Avail.Lines(id)
+				lines[#lines + 1] = "|cffffd24d" .. (mark or "!") .. " " .. tostring(name) .. "|r"
+				for _, text in ipairs(texts or {}) do lines[#lines + 1] = "|cffe6ddc7" .. text .. "|r" end
+			else
+				lines[#lines + 1] = "|cffffd24d" .. tostring(QuestName(id)) .. "|r"
+				local p = myProgress[id]
+				for _, text in ipairs(p and p.objs or {}) do lines[#lines + 1] = "|cffe6ddc7" .. tostring(text) .. "|r" end
+			end
 		end
-		lines[#lines + 1] = ""
-		lines[#lines + 1] = "|cff9b9180" .. (MV.miniWrapped and T("Klick: im Questlog öffnen", "Click: open in quest log") or T("Mittelklick: im Questlog öffnen", "Middle click: open in quest log")) .. "|r"
+		if type(ids[1]) ~= "string" then
+			lines[#lines + 1] = ""
+			lines[#lines + 1] = "|cff9b9180" .. (MV.miniWrapped and T("Klick: im Questlog öffnen", "Click: open in quest log") or T("Mittelklick: im Questlog öffnen", "Middle click: open in quest log")) .. "|r"
+		end
 		f.text:SetWidth(240)
 		f.text:SetText(table.concat(lines, "\n"))
 		f:SetSize(math.min(260, math.ceil(f.text:GetStringWidth()) + 18), math.ceil(f.text:GetStringHeight()) + 18)
@@ -4185,7 +4868,7 @@ function MV.WrapMinimapClick()
 	local cur = Minimap:GetScript("OnMouseUp")
 	if not cur or cur == MV.miniWrapper then return end
 	MV.miniWrapper = function(self, button, ...)
-		if button == "LeftButton" and MV.miniLayer and MV.tipOwner == MV.miniLayer and MV.hoverKey and MV.hoverKey ~= "" and Minimap:IsMouseOver() then
+		if button == "LeftButton" and MV.miniLayer and MV.tipOwner == MV.miniLayer and MV.hoverKey and MV.hoverKey ~= "" and MV.hoverKey:match("^%d") and Minimap:IsMouseOver() then
 			MV.OpenAreaQuest(tonumber(MV.hoverKey:match("^(%d+)")))
 			return
 		end
@@ -4197,7 +4880,7 @@ end
 
 function MV.HoverTick()
 	local ids, owner, surface
-	if cfg.worldArea then
+	if cfg.worldArea or cfg.availQuests or cfg.availTurn then
 		local map = _G.WorldMapFrame
 		local sc = map and map:IsShown() and map.ScrollContainer
 		local canvas = map and ((map.GetCanvas and map:GetCanvas()) or (sc and sc.Child))
@@ -4337,6 +5020,28 @@ function MV.ApplyMapBlobs()
 	end
 end
 
+-- Die Blizzard-Kreise der Minimap setzen ihre Werte neu, sobald man eine Quest auswählt (verfolgte Quest, Quest-POI): der Takt alle 0,4 s ließ den Kreis
+-- so kurz oder dauernd sichtbar. Darum prüft diese Funktion jedes Bild (und bei den Ereignissen dazu) nur, ob ein Wert nicht 0 ist, und setzt ihn zurück.
+function MV.GuardMiniBlobs()
+	if not (Minimap and MV.blobsHidden and ringsOwn) then return end
+	local list = MV.miniGuard
+	if not list then
+		list = {}
+		for _, kind in ipairs(BLOB_RINGS) do
+			for _, part in ipairs({ "RingAlpha", "RingScalar", "InsideAlpha", "OutsideAlpha" }) do
+				local get, set = Minimap["Get" .. kind .. part], Minimap["Set" .. kind .. part]
+				if get and set then list[#list + 1] = { get, set } end
+			end
+		end
+		MV.miniGuard = list
+	end
+	for i = 1, #list do
+		local e = list[i]
+		local v = e[1](Minimap)
+		if v ~= 0 then e[2](Minimap, 0) end
+	end
+end
+
 function MV.ApplyBlobs()
 	local hide = cfg.hideBlobs ~= false
 	MV.blobsHidden = hide
@@ -4379,8 +5084,14 @@ do
 	-- (ein Skript auf der Karte kann ihren Code verunreinigen); ein Klick ist ein Loslassen nahe dem Drücken, über der Karte und nicht auf einem Knopf.
 	f:RegisterEvent("GLOBAL_MOUSE_DOWN")
 	f:RegisterEvent("GLOBAL_MOUSE_UP")
+	for _, e in ipairs({ "SUPER_TRACKING_CHANGED", "QUEST_POI_UPDATE" }) do pcall(f.RegisterEvent, f, e) end   -- Quest ausgewählt: Kreise der Minimap sofort wieder weg
 	local downX, downY
 	f:SetScript("OnEvent", function(_, event, button)
+		if event == "SUPER_TRACKING_CHANGED" or event == "QUEST_POI_UPDATE" then
+			pcall(MV.GuardMiniBlobs)
+			C_Timer.After(0, function() pcall(MV.GuardMiniBlobs) end)   -- und nach dem Code des Spiels, der denselben Ereignissen folgt
+			return
+		end
 		if event == "GLOBAL_MOUSE_DOWN" then
 			if button == "LeftButton" or button == "MiddleButton" then downX, downY = GetCursorPosition() else downX = nil end
 			return
@@ -4424,6 +5135,7 @@ do
 		end
 		-- die Blizzard-Kreise der Weltkarte setzen ihre Deckkraft selbst jedes Bild: jedes Bild wieder auf 0
 		if shownNow and MV.blobsHidden then pcall(MV.ApplyMapBlobs) end
+		if MV.blobsHidden then pcall(MV.GuardMiniBlobs) end
 		hoverTick = hoverTick - elapsed
 		if hoverTick <= 0 then
 			hoverTick = 0.05
@@ -4433,6 +5145,8 @@ do
 		if tick > 0 then return end
 		tick = 0.4
 		pcall(MV.ApplyBlobs)
+		local okA, errA = pcall(MV.AvailTick)
+		MV.Avail.err = not okA and tostring(errA) or nil
 		if _G.WorldMapFrame and WorldMapFrame:IsShown() then
 			local ok, err = pcall(MV.UpdateMapAreas)
 			if not ok and not reported then
@@ -6389,8 +7103,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
 				name = "SexyQuestHelper: " .. T("Weltmarkierungen", "World markers"),
 				category = T("Allgemein", "General"),
 				addon = "SexyQuestHelper",
-				description = T("Strahl über dem Abgabe-NPC und dem Questgebiet, Flächen auf Karte und Minimap. Ein- und ausgeschaltet wird mit dem Knopf im Titelband von \"Quests in der Nähe\".",
-					"Beam above the turn-in NPC and the quest area, areas on the map and the minimap. Switched on and off with the button in the title band of \"Quests nearby\"."),
+				description = T("Strahl, Flächen und Symbole auf Karte und Minimap. Strahl und Flächen schaltet der Knopf im Titelband von \"Quests in der Nähe\".",
+					"Beam, areas and icons on the map and the minimap. The button in the title band of \"Quests nearby\" switches beam and areas."),
 				settings = {
 					{ type = "color", behavior = true, nopreview = true, hidden = function() return SEM.Style:AccentColor() ~= nil end,   -- mit Daylight UI gilt dessen Akzent
 						 name = T("Farbe des Strahls über dem Abgabe-NPC", "Color of the beam above the turn-in NPC"),
@@ -6399,6 +7113,55 @@ frame:SetScript("OnEvent", function(_, event, ...)
 					{ type = "check", behavior = true, nopreview = true, name = T("Blizzards eigene Questgebiete (Kreise) auf Karte und Minimap ausblenden", "Hide Blizzard's own quest areas (circles) on the map and the minimap"),
 						get = function() return cfg.hideBlobs ~= false end,
 						set = function(v) cfg.hideBlobs = v and true or false; MV.ApplyBlobs() end },
+					{ type = "slider", behavior = true, nopreview = true, min = 30, max = 400, step = 10,
+						name = T("Questflächen zusammenfassen bis Abstand (Meter)", "Merge quest areas up to a distance (meters)"),
+						get = function() return cfg.areaLink or 150 end,
+						set = function(v)
+							cfg.areaLink = v
+							ST.areaCache = {}
+							if MV.InvalidateAreas then MV.InvalidateAreas() end
+							if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+							RefreshNear()
+						end },
+					{ type = "check", behavior = true, nopreview = true,
+						name = T("Annehmbare Quests als gelbes „!“ auf Weltkarte und Minimap zeigen (QuestieDB)", "Show available quests as a yellow \"!\" on the world map and the minimap (QuestieDB)"),
+						get = function() return cfg.availQuests and true or false end,
+						set = function(v)
+							cfg.availQuests = v and true or false
+							if MV.Avail then MV.Avail.Reset() end
+							if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+						end },
+					{ type = "check", behavior = true, nopreview = true,
+						name = T("… dazu graue Quests (zu niedrige Stufe) mit grauem „!“", "… plus gray quests (level too low) with a gray \"!\""),
+						get = function() return cfg.availLow and true or false end,
+						set = function(v)
+							cfg.availLow = v and true or false
+							if MV.Avail then MV.Avail.elig = {}; MV.Avail.Reset() end
+						end },
+					{ type = "check", behavior = true, nopreview = true,
+						name = T("… dazu wiederholbare Quests (Tagesquests …) mit blauem „!“", "… plus repeatable quests (dailies …) with a blue \"!\""),
+						get = function() return cfg.availRep and true or false end,
+						set = function(v)
+							cfg.availRep = v and true or false
+							if MV.Avail then MV.Avail.Reset() end
+							if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+						end },
+					{ type = "check", behavior = true, nopreview = true,
+						name = T("Fertige Quests als gelbes „?“ am Abgabe-NPC zeigen (QuestieDB)", "Show finished quests as a yellow \"?\" at the turn-in NPC (QuestieDB)"),
+						get = function() return cfg.availTurn and true or false end,
+						set = function(v)
+							cfg.availTurn = v and true or false
+							if MV.Avail then MV.Avail.Reset() end
+							if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+						end },
+					{ type = "check", behavior = true, nopreview = true,
+						name = T("Symbole in unerforschten Gebieten verbergen", "Hide the icons in unexplored areas"),
+						get = function() return cfg.availExplored and true or false end,
+						set = function(v)
+							cfg.availExplored = v and true or false
+							if MV.Avail then MV.Avail.Reset() end
+							if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+						end },
 					{ type = "slider", behavior = true, nopreview = true, min = 0, max = 120, step = 5,
 						name = T("Strahl über dem Abgabe-NPC anheben (Pixel)", "Raise the beam above the turn-in NPC (pixels)"),
 						get = function() return cfg.worldLift or 30 end,
@@ -6427,6 +7190,16 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			local samples = _G.SexyQuestHelperSamples
 			local ICON, RING = "Interface/GossipFrame/ActiveQuestIcon", "Interface/AddOns/SexyQuestHelper/media/ring.tga"
 			local GREEN = { 0.42, 0.85, 0.6 }
+			-- Schalter einer Karten-Einstellung (cfg[key]) für die kleinen Kacheln
+			local function MapToggle(key, name, hint)
+				return { name = name, hint = hint, since = 2,   -- since: neu in Stand 2 der Einrichtung (Etikett NEU)
+					get = function() return cfg[key] and true or false end,
+					set = function(v)
+						cfg[key] = v and true or false
+						if MV.Avail then MV.Avail.Reset() end
+						if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+					end }
+			end
 			local function BeamState() return cfg.worldArrow ~= false, cfg.worldArea and true or false end
 			local function SetBeam(value)
 				cfg.worldArrow = (value == "both" or value == "npc")
@@ -6472,7 +7245,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
 					fr.icon:SetAlpha(npc and 1 or 0.12)
 				end
 				SEM:RegisterSetup("SexyQuestHelper", {
+					version = 2,   -- Stand 2: Symbole auf der Karte. Wer die Einrichtung früher beendet hat, bekommt sie einmal wieder, mit NEU an den neuen Kacheln
 					tiles = true, bigColumns = 4, tileHeight = 280, choiceHeight = 190,   -- Kachel-Ansicht: je Fenster eine Kachel mit Vorschau, darunter die Markierungen
+				smallColumns = 3, smallTitle = T("Symbole auf Karte und Minimap (braucht QuestieDB)", "Icons on the map and the minimap (needs QuestieDB)"),
 				title = T("Willkommen bei SexyQuestHelper", "Welcome to SexyQuestHelper"),
 				intro = T("Wähle, was angezeigt werden soll. Jede Kachel zeigt, wie es aussieht. Alles lässt sich später im Einstellungsfenster (/sem) ändern.",
 					"Choose what should be shown. Each tile shows what it looks like. You can change everything later in the settings window (/sem)."),
@@ -6490,6 +7265,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
 						get = function() return SexyQuestHelperAPI.TargetsEnabled and SexyQuestHelperAPI.TargetsEnabled() end,
 						set = function(v) if SexyQuestHelperAPI.SetTargetsEnabled then SexyQuestHelperAPI.SetTargetsEnabled(v) end end,
 						sample = samples and samples.targets },
+					-- kleine Kacheln ohne Vorschau: die Karten-Symbole (Einstellungen der Seite "Weltmarkierungen")
+					MapToggle("availQuests", T("Annehmbare Quests", "Available quests"), T("Gelbes „!“ bei NPCs, die dir eine Quest geben können", "Yellow \"!\" at NPCs who can give you a quest")),
+					MapToggle("availTurn", T("Fertige Quests", "Finished quests"), T("Gelbes „?“ am Abgabe-NPC", "Yellow \"?\" at the turn-in NPC")),
+					MapToggle("availRep", T("Wiederholbare Quests", "Repeatable quests"), T("Blaues „!“ für Tages- und Wochenquests", "Blue \"!\" for daily and weekly quests")),
+					MapToggle("availLow", T("Graue Quests", "Gray quests"), T("Zu niedrige Quests mit grauem „!“", "Too-low quests with a gray \"!\"")),
+					MapToggle("availExplored", T("Nur Erkundetes", "Explored only"), T("Symbole in unerforschten Gebieten verbergen", "Hide icons in unexplored areas")),
 				},
 				choices = {
 					{ name = T("Markierungen in der Welt", "Markers in the world"),
@@ -6770,6 +7551,38 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 				shown("QuestLogFrame"), shown("WorldMapFrame"), shown("QuestLogPopupDetailFrame"),
 				tostring(GetQuestLogSelection and GetQuestLogSelection()), tostring(_G.QuestLogQuestTitle and QuestLogQuestTitle:GetText())))
 		end)
+		return
+	end
+	if arg == "avail" then
+		local AV = MV.Avail
+		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+		local P = LibStub("HereBeDragons-Pins-2.0", true)
+		say(("availQuests=%s, QuestieDB=%s, HereBeDragons-Pins=%s (Version %s), Fehler: %s"):format(tostring(cfg.availQuests), tostring(HasQuestieDB() and true or false),
+			tostring(P ~= nil), tostring(select(2, LibStub:GetLibrary("HereBeDragons-Pins-2.0", true))), tostring(AV.err)))
+		local zone = AV.PlayerZone()
+		say("Zone: " .. tostring(zone) .. ", Karte offen: " .. tostring(_G.WorldMapFrame and WorldMapFrame:IsShown() and WorldMapFrame:GetMapID()))
+		for mapID, st in pairs(AV.maps) do
+			local vis = AV.Visible(mapID)
+			local built = AV.built[mapID]
+			say(("Karte %s: Startpunkte %d, fertig %s, annehmbar %d, Symbole gesetzt %d"):format(tostring(mapID), #st.pins, tostring(st.done), vis and #vis or 0, built and #built.icons or 0))
+			for _, v in ipairs(vis or {}) do
+				for _, id in ipairs(v.quests) do
+					local ok, fl, sp, ql = pcall(function() return QuestDB.Get(id, "questFlags"), QuestDB.Get(id, "specialFlags"), QuestDB.Get(id, "questLevel") end)
+					say(("  %s %s: Quest %d (Stufe %s) questFlags=%s specialFlags=%s Art=%s Orte=%d Weg=%s"):format(v.key, tostring(v.name), id, tostring(ql), tostring(fl), tostring(sp), tostring(v.kind), #v.spots, tostring(v.paths and #v.paths or 0)))
+				end
+			end
+		end
+		return
+	end
+	if arg == "uw" then
+		local uw, st = _G.UnrealWorldAPI, MV.uwStat
+		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+		say(("UnrealWorldAPI: %s, Ebene angemeldet: %s, UWActive: %s"):format(tostring(uw ~= nil), tostring(MV.uwRegistered), tostring(MV.UWActive())))
+		if uw and uw.IsActive then say("UnrealWorldAPI.IsActive(): " .. tostring(select(2, pcall(uw.IsActive)))) end
+		say(("draw-Aufrufe: %d, zuletzt vor %s s, gezeichnete Gebiete: %s, Gebiete in der Liste: %s, Karte: %s"):format(st.calls, st.at and ("%.1f"):format(GetTime() - st.at) or "nie",
+			tostring(st.drawn), tostring(st.areas), tostring(st.mapID)))
+		say("Grund: " .. tostring(st.why) .. " | Fehler: " .. tostring(st.err))
+		say(("worldArea=%s, mapAreas=%s, Quests im Log in der Zone: %d"):format(tostring(cfg.worldArea), tostring(cfg.mapAreas), (MV.QuestAreaList() and #(MV.QuestAreaList()) or 0)))
 		return
 	end
 	if arg == "hover" then MV.HoverDebug() return end   -- Diagnose: Maus über einem Gebiet der Minimap
