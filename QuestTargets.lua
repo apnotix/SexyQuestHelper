@@ -699,13 +699,30 @@ local nearDebug = {}
 
 -- Von anderen getaggt (graue Namensschild-Leiste). Fehlt die Funktion oder liefert sie einen geheimen Wert, gilt der Mob als frei:
 -- ein Fehler hier würde sonst die ganze Prüfung des Mobs abbrechen (und ihn grau lassen).
+-- Zweite Erkennung, falls UnitIsTapDenied nichts liefert (fehlt, geheimer Wert) oder zu spät schaltet: ein Mob im Kampf, dessen
+-- Ziel ein fremder Spieler ist (nicht ich, nicht meine Gruppe, nicht mein Begleiter), gehört dem Fremden. Hat der Mob Bedrohung
+-- gegen mich, ist er meiner (auch wenn er gerade jemand anderen angreift).
+local function FightsStranger(unit)
+	local ok, res = pcall(function()
+		if Public(UnitAffectingCombat(unit)) ~= true then return false end
+		if Public(UnitThreatSituation("player", unit)) ~= nil then return false end
+		local tu = unit .. "target"
+		if not UnitExists(tu) then return false end
+		if Public(UnitIsUnit(tu, "player")) ~= false or Public(UnitIsUnit(tu, "pet")) ~= false then return false end
+		if Public(UnitIsPlayer(tu)) ~= true then return false end
+		return not Public(UnitInParty(tu)) and not Public(UnitInRaid(tu))
+	end)
+	return ok and res == true
+end
 local function Tapped(unit)
-	if not UnitIsTapDenied then return false end
-	local ok, v = pcall(UnitIsTapDenied, unit)
-	if not ok then nearDebug.tapErr = tostring(v) return false end
-	v = Public(v)
-	if v == true then nearDebug.tapped = (nearDebug.tapped or 0) + 1 end
-	return v == true
+	local denied = false
+	if UnitIsTapDenied then
+		local ok, v = pcall(UnitIsTapDenied, unit)
+		if not ok then nearDebug.tapErr = tostring(v) else denied = Public(v) == true end
+	end
+	if not denied and FightsStranger(unit) then denied = true end
+	if denied then nearDebug.tapped = (nearDebug.tapped or 0) + 1 end
+	return denied
 end
 local function ScanNear()
 	local seen = {}
@@ -871,17 +888,39 @@ local function PingLine()
 	return cmd .. " [@target,harm,nodead]"
 end
 
+-- Darf ich ein Zeichen setzen? Allein oder als Gruppenleiter (im Schlachtzug auch als Assistent): "set". Als anderes Gruppenmitglied: "free", dann
+-- bekommt nur ein Monster ohne Zeichen eins und ein fremdes Zeichen wird nie ersetzt. Als Schlachtzugsmitglied ohne Leitung: nil, kein Zeichen.
+local function MarkRight()
+	local function Flag(fn, ...) return fn and Public(fn(...)) == true end
+	if Flag(IsInRaid) then
+		return (Flag(UnitIsGroupLeader, "player") or Flag(UnitIsGroupAssistant, "player")) and "set" or nil
+	end
+	if Flag(IsInGroup) then return Flag(UnitIsGroupLeader, "player") and "set" or "free" end
+	return "set"
+end
+
+-- Totenkopf-Zeile für /tm: "!8" setzt das Zeichen, nimmt es aber nicht wieder ab, wenn man noch einmal drückt (das tut "8" allein); "~8" setzt es
+-- nur auf ein Monster, das noch keins hat. nil, wenn man nicht markieren darf.
+local function MarkLine(alive)
+	local right = MarkRight()
+	if not right then return nil end
+	return "/tm " .. (alive and "[exists] " or "") .. (right == "set" and "!8" or "~8")
+end
+
 local function MacroFor(name, mark, aliveOnly)
 	local m
 	if aliveOnly then
 		m = "/targetexact " .. name .. NL .. "/targetexact [dead] " .. name .. NL .. "/targetexact [dead] " .. name
 			.. NL .. "/cleartarget [dead]"
 	else
-		m = "/targetexact " .. name .. NL .. "/target " .. name
+		-- "/target" nur ohne Ziel (der Name als Anfang): nach /targetexact würde es sonst ein zweites Mal weiterspringen und jeden zweiten
+		-- Mob überspringen
+		m = "/targetexact " .. name .. NL .. "/target [noexists] " .. name
 	end
 	local ping = PingLine()
 	if ping then m = m .. NL .. ping end
-	if mark then m = m .. NL .. (aliveOnly and "/tm [exists] 8" or "/tm 8") end
+	local line = mark and MarkLine(aliveOnly)
+	if line then m = m .. NL .. line end
 	return m
 end
 
@@ -1577,7 +1616,7 @@ end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "QUEST_LOG_UPDATE",
-	"QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE",
+	"QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED",
 	"BAG_UPDATE_COOLDOWN", "SPELL_UPDATE_COOLDOWN" }) do
 	ev:RegisterEvent(e)
 end

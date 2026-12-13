@@ -5,6 +5,12 @@ if not (SEM and SEM.RegisterNews) then return end
 
 SEM:RegisterNews("SexyQuestHelper", {
 	color = { 0.42, 0.71, 1 },
+	{ v = "1.0.43",
+		{ "Annehmbare Quests auf der Karte", "Neue Einstellung (Seite „Weltmarkierungen“, standardmäßig aus): ein gelbes „!“ auf Weltkarte und Minimap bei jedem NPC oder Objekt, bei dem du eine Quest annehmen kannst. Die Vorquest muss erledigt sein; Stufe, Volk und Klasse müssen passen, graue und wiederholbare Quests fehlen. Der Tooltip nennt die Quests. Braucht QuestieDB.",
+		  "Available quests on the map", "New setting (page \"World markers\", off by default): a yellow \"!\" on the world map and the minimap at every NPC or object where you can accept a quest. The prerequisite must be done; level, race and class must fit, gray and repeatable quests are left out. The tooltip lists the quests. Needs QuestieDB." },
+		{ "Getaggte Mobs", "Von anderen Spielern getaggte Mobs erkennt das Addon jetzt sicherer: ein Mob im Kampf, der gegen einen Spieler außerhalb deiner Gruppe kämpft (und keine Bedrohung gegen dich hat), gilt als vergeben. Er leuchtet nicht mehr auf und wird von den Tasten übersprungen.",
+		  "Tagged mobs", "Mobs tagged by other players are recognized more reliably: a mob in combat that fights a player outside your group (and has no threat against you) counts as taken. It no longer lights up and the hotkeys skip it." },
+	},
 	{ v = "1.0.42",
 		{ "Ausblenden mit Rückfrage", "Ein Rechtsklick auf eine Quest in einem der drei Fenster fragt jetzt vor dem Ausblenden nach. Blendest du die letzte sichtbare Quest in „Quests in der Nähe“ aus, bleibt das Fenster offen und springt auf „Ausgeblendet“.",
 		  "Hide with confirmation", "A right click on a quest in any of the three windows now asks before hiding it. If you hide the last visible quest in Quests nearby, the window stays open and switches to Hidden." },
