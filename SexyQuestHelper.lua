@@ -628,8 +628,12 @@ end
 local function PruneHidden()
 	local hidden = SexyQuestHelperDB.nearHidden
 	if not (hidden and scanReady and next(myLogIds)) then return end
+	-- Quests, die beim Ausblenden nicht im Questlog standen (Quest eines Mitspielers, noch nicht angenommen), bleiben ausgeblendet
+	-- (nearHiddenKeep); sobald sie im Log stehen, gilt wieder die Regel: nicht mehr im Log = fällt aus der Liste
+	local keep = SexyQuestHelperDB.nearHiddenKeep or {}
 	for id in pairs(hidden) do
-		if not myLogIds[id] then hidden[id] = nil end
+		if myLogIds[id] then keep[id] = nil
+		elseif not keep[id] then hidden[id] = nil end
 	end
 end
 
@@ -649,6 +653,10 @@ function MV.DoHide(id)
 	-- War das die letzte sichtbare Quest in "Quests in der Nähe", bleibt das Fenster offen und springt auf "Ausgeblendet" (siehe RefreshNear)
 	if nearUI and nearUI:IsShown() then ST.justHid = true end
 	SexyQuestHelperDB.nearHidden[id] = QuestName(id)
+	if not myLogIds[id] then
+		SexyQuestHelperDB.nearHiddenKeep = SexyQuestHelperDB.nearHiddenKeep or {}
+		SexyQuestHelperDB.nearHiddenKeep[id] = true
+	end
 	print("|cffe8c26aSexyQuestHelper|r " .. T("ausgeblendet: ", "hidden: ") .. QuestName(id) .. " |cff9b9180("
 		.. T("wieder einblenden im Edit Mode oder mit /sqh hidden", "show again in Edit Mode or with /sqh hidden") .. ")|r")
 	Refresh()
@@ -673,8 +681,10 @@ end
 local function UnhideQuest(id)
 	if id then
 		if SexyQuestHelperDB.nearHidden then SexyQuestHelperDB.nearHidden[id] = nil end
+		if SexyQuestHelperDB.nearHiddenKeep then SexyQuestHelperDB.nearHiddenKeep[id] = nil end
 	else
 		SexyQuestHelperDB.nearHidden = {}
+		SexyQuestHelperDB.nearHiddenKeep = nil
 	end
 	Refresh()
 	RefreshHiddenDialog()
@@ -5976,6 +5986,8 @@ function MV.MiniSegments(row, left, own, mates, ownCol, right, bottom, info)
 	end
 	row.segInfo = info and { title = info.title, ownName = info.ownName, ownText = info.ownText, ownCol = g, mates = mates } or nil
 	if hit then
+		-- Über dem Gegenstands-/Monster-Tooltip (IconTip deckt bei solchen Zielen die ganze Zeile ab und nähme sonst die Maus)
+		hit:SetFrameLevel(row:GetFrameLevel() + 20)
 		hit:ClearAllPoints()
 		hit:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", left, (bottom or 3) - 2)
 		hit:SetSize(math.max(1, total), MV.SEG_H + 4)
