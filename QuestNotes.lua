@@ -81,8 +81,18 @@ local function Objectives(id)
 		local ok, objs = pcall(C_QuestLog.GetQuestObjectives, id)
 		if ok and type(objs) == "table" then
 			for _, o in ipairs(objs) do
-				out.items[#out.items + 1] = {
-					text = o.text or "", have = o.numFulfilled or 0, need = o.numRequired or 0, done = o.finished and true or false,
+				-- Im Kampf liefert das Spiel den Text manchmal als Vorlage ("%d/%d Splitterholz") oder geschützt: die Platzhalter aus den
+					-- Zahlen füllen; bleibt ein Platzhalter oder ist der Text geschützt, wird der Text leer und das Ziel nicht gemeldet
+					local text = o.text
+					if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then
+						text = ""
+					else
+						local vals, n = { o.numFulfilled or 0, o.numRequired or 0 }, 0
+						text = text:gsub("%%d", function() n = n + 1; return tostring(vals[n] or "") end)
+						if text:find("%%[a-zA-Z]") or text:find("%%%d") then text = "" end
+					end
+					out.items[#out.items + 1] = {
+					text = text, have = o.numFulfilled or 0, need = o.numRequired or 0, done = o.finished and true or false,
 				}
 			end
 		end
@@ -163,9 +173,11 @@ local function Check(announce)
 	end
 end
 
-local pending
+local pending, pendingCombat
 local function CheckSoon()
 	if pending then return end
+	-- Im Kampf nichts auswerten (die Texte sind dort unzuverlässig): nach dem Kampf mit dem Stand von vorher vergleichen
+	if InCombatLockdown() then pendingCombat = true return end
 	pending = true
 	C_Timer.After(0.3, function()
 		pending = false
@@ -179,6 +191,7 @@ frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("QUEST_ACCEPTED")
 frame:RegisterEvent("QUEST_TURNED_IN")
 frame:RegisterEvent("QUEST_LOG_UPDATE")
+frame:RegisterEvent("PLAYER_REGEN_ENABLED")
 frame:SetScript("OnEvent", function(_, event, a, b)
 	if event == "PLAYER_LOGIN" then
 		if SEM and SEM.RegisterPage then
@@ -237,5 +250,7 @@ frame:SetScript("OnEvent", function(_, event, a, b)
 		CheckSoon()
 	elseif event == "QUEST_LOG_UPDATE" then
 		CheckSoon()
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		if pendingCombat then pendingCombat = nil; CheckSoon() end
 	end
 end)
