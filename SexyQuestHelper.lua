@@ -537,15 +537,27 @@ local function OnAddonMessage(prefix, msg, _, sender)
 		end
 		table.insert(ST.detailLog, { at = GetTime(), sender = tostring(sender), kind = kind, text = (#short > 0 and table.concat(short, " ^ ") or "(keine deiner Quests)") .. " [" .. #rest .. " Zeichen]" })
 		if #ST.detailLog > 8 then table.remove(ST.detailLog, 1) end
-		if kind == "D" or not detailsBy[name] then detailsBy[name] = {} end
+		-- Die bisherigen Zieltexte bleiben, bis neue mit Zählern kommen: im Kampf schickt ein Mitspieler manchmal Texte ohne Zähler
+		-- (Beschreibung statt "3/8"); die nehmen wir nicht an und zeigen weiter den letzten guten Stand
+		if not detailsBy[name] then detailsBy[name] = {} end
 		for entry in rest:gmatch("[^%^]+") do
 			local loc = entry:match("^L=(%a+)$")
 			if loc then detailsBy[name].locale = loc end
 			local id, objs = entry:match("^(%d+)=(.*)$")
 			if id then
 				local list = {}
-				for text in objs:gmatch("[^~]+") do list[#list + 1] = text end
-				detailsBy[name][tonumber(id)] = list
+				local counted = true
+				for text in objs:gmatch("[^~]+") do
+					list[#list + 1] = text
+					if not text:find("%d+/%d+") then counted = false end
+				end
+				if counted and #list > 0 then
+					detailsBy[name][tonumber(id)] = list
+					-- Prozent, zu dem diese Texte gehören: ändert sich der Gesamtfortschritt ohne neue Texte, rechnet BuildHelp nach
+					ST.detailsPct = ST.detailsPct or {}
+					local pr = progressBy[name] and progressBy[name][tonumber(id)]
+					ST.detailsPct[name .. ":" .. id] = pr and pr.pct
+				end
 			end
 		end
 		Refresh()
@@ -915,15 +927,36 @@ local function QuestProgress(id)
 	if C_QuestLog and C_QuestLog.GetQuestObjectives then
 		local ok, objectives = pcall(C_QuestLog.GetQuestObjectives, id)
 		if ok and type(objectives) == "table" then
-			for _, o in ipairs(objectives) do
+			MV.goodLabel = MV.goodLabel or {}
+			local labels = MV.goodLabel[id] or {}
+			MV.goodLabel[id] = labels
+			local inCombat = InCombatLockdown()
+			for k, o in ipairs(objectives) do
 				local required = tonumber(o.numRequired) or 0
+				local have = tonumber(o.numFulfilled) or 0
 				if required > 0 then
 					need = need + required
-					done = done + math.min(tonumber(o.numFulfilled) or 0, required)
+					done = done + math.min(have, required)
 				end
-				if type(o.text) == "string" and o.text ~= "" then
-					texts[#texts + 1] = o.text
-					data[#data + 1] = { text = o.text, have = tonumber(o.numFulfilled) or 0, need = required, finished = o.finished and true or false, type = o.type }
+				local text = o.text
+				if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then text = "" end
+				-- Im Kampf liefert das Spiel für den Zieltext manchmal etwas anderes (Vorlage, Beschreibung statt "Holz: 3/8"): der Text
+				-- würde ständig zwischen Zielname und Questtext wechseln, auch bei den Mitspielern. Darum im Kampf den zuletzt gesehenen
+				-- Namen des Ziels nehmen und nur den Stand neu anhängen; außerhalb des Kampfes den Namen merken.
+				if inCombat then
+					if labels[k] then text = required > 0 and (labels[k] .. ": " .. math.min(have, required) .. "/" .. required) or labels[k] end
+				elseif text ~= "" then
+					local label = text:gsub("%s*[:：]?%s*%d+%s*/%s*%d+%s*$", "")
+					if label ~= "" then labels[k] = label end
+				end
+				-- Ein Ziel mit Zähler fällt nicht weg, nur weil das Spiel seinen Text gerade nicht herausgibt (im Kampf): Polestar und Questie
+				-- senden ebenfalls nur Zahlen. Der Name kommt dann aus dem letzten gesehenen oder bleibt neutral ("Ziel 2")
+				if text == "" and required > 0 then
+					text = (labels[k] or (T("Ziel ", "Goal ") .. k)) .. ": " .. math.min(have, required) .. "/" .. required
+				end
+				if text ~= "" then
+					texts[#texts + 1] = text
+					data[#data + 1] = { text = text, have = have, need = required, finished = o.finished and true or false, type = o.type }
 				end
 			end
 		end
@@ -1641,7 +1674,33 @@ function MV.Details(name, id)
 	local det = detailsBy[name] and detailsBy[name][id]
 	if not det then return nil end
 	local theirs, mine = detailsBy[name].locale, GetLocale()
-	if not theirs or theirs == mine or (theirs:sub(1, 2) == "en" and mine:sub(1, 2) == "en") then return det end
+	-- Namen der Ziele aus dem eigenen Spiel (wie Questie): GetQuestObjectives(Quest-ID) kennt auch Quests, die nicht im eigenen Log stehen.
+	-- Gesendet werden Zähler; der Name ist nur Beiwerk und fehlt, wenn der Absender den Text im Kampf nicht lesen konnte ("3/8 Ziel 2")
+	local ln
+	do
+		local ok, lo = pcall(C_QuestLog.GetQuestObjectives, id)
+		if ok and type(lo) == "table" then
+			ln = {}
+			for j, o in ipairs(lo) do
+				local t = o.text
+				if type(t) == "string" and t ~= "" and not (issecretvalue and issecretvalue(t)) then
+					local label = t:gsub("%s*[:：]?%s*%d+%s*/%s*%d+%s*$", "")
+					if label ~= "" then ln[j] = label end
+				end
+			end
+		end
+	end
+	if not theirs or theirs == mine or (theirs:sub(1, 2) == "en" and mine:sub(1, 2) == "en") then
+		local fixed
+		for j, text in ipairs(det) do
+			local a, b, nm = tostring(text):match("^(%d+)/(%d+)%s+(.-)$")
+			if a and ln and ln[j] and (nm:match("^Ziel %d+$") or nm:match("^Goal %d+$")) then
+				fixed = fixed or { unpack(det) }
+				fixed[j] = a .. "/" .. b .. " " .. ln[j]
+			end
+		end
+		return fixed or det
+	end
 	local out = {}
 	-- Hat man die Quest selbst im Log, stehen die Ziele in derselben Reihenfolge: dann der eigene Name (in der eigenen Sprache) mit dem Stand
 	-- des Mitspielers. Sonst ein neutraler Name ("Ziel 1: 3/8").
@@ -1667,6 +1726,7 @@ function MV.Details(name, id)
 			label = own[j]:gsub("%s*[:：]?%s*%d+%s*/%s*%d+%s*$", "")
 			if label == "" then label = nil end
 		end
+		if not label and ln and ln[j] then label = ln[j] end
 		if not label and dbNames and type(dbNames[j]) == "string" and dbNames[j] ~= "" then
 			label = dbNames[j]
 			out.kinds[j], out.ids[j] = dbKinds[j], dbIds[j]
@@ -2799,8 +2859,20 @@ local function BuildHelp()
 				entries[#entries + 1] = { kind = "header", name = name, count = #quests }
 				for _, id in ipairs(quests) do
 					local p = progressBy[name] and progressBy[name][id]
+					local det = MV.Details(name, id)
+					-- Der Gesamtfortschritt hat sich seit den letzten Zieltexten geändert (neue Texte kamen nicht an, z. B. im Kampf): bei einem
+					-- einzigen Ziel den Zähler aus dem Prozent nachrechnen (80 % von 10 = 8/10), sonst nur den Gesamtfortschritt zeigen
+					local dp = ST.detailsPct and ST.detailsPct[name .. ":" .. id]
+					if det and p and p.pct and dp and dp ~= p.pct then
+						local b = det[1] and tostring(det[1]):match("%d+/(%d+)")
+						if #det == 1 and b and tonumber(b) > 0 then
+							det = { (tostring(det[1]):gsub("%d+/%d+", math.floor(p.pct * tonumber(b) / 100 + 0.5) .. "/" .. b, 1)) }
+						else
+							det = nil
+						end
+					end
 					entries[#entries + 1] = { kind = "quest", id = id, pct = p and p.pct, ready = p and p.ready,
-						objs = MV.Details(name, id), member = name }
+						objs = det, member = name }
 				end
 				parts[#parts + 1] = name .. ":" .. table.concat(quests, ",")
 			end
@@ -2915,7 +2987,9 @@ end
 
 -- Ziele einer Quest des Mitglieds: aus dem übermittelten Stand; ohne Einzelziele ein Balken mit dem Gesamtfortschritt
 local function HelpGoals(e)
-	local goals = GoalList(e.id, e.objs, nil)
+	-- Ohne gesendete Zieltexte (z. B. weil der Mitspieler sie im Kampf nicht senden konnte) nicht die Quest-Beschreibung aus QuestieDB
+	-- zeigen (GoalList nimmt sie als Notbehelf), sondern den Gesamtfortschritt: das ist, was wir von ihm wissen
+	local goals = (e.objs and #e.objs > 0) and GoalList(e.id, e.objs, nil) or {}
 
 	if #goals == 0 then
 		local pct = e.ready and 100 or e.pct
