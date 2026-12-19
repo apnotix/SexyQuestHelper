@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.0.38
+- Console commands: `/sqh hide`, `/sqh show`, `/sqh toggle` and `/sqh list` hide, show or list the windows of the addon; add a window name (or part of it) to address a single window. Needs the new SexyEditMode.
 - Ping arrow: when you ping a mob, the addon also sends its GUID and name to the group (addon message "M"). Group members with the addon recognize the pinged mob right away, without waiting for your target to arrive or guessing from the ping text. (The mob's position is unknown to you as well, so it is not sent.)
 - Ping arrow: it also shows when the pinged mob is outside the view (beside or behind you): the arrow stays anchored to the mob's nameplate, which the client keeps in range, and is clamped to the screen edge, so it shows the direction there.
 - Ping arrow: nameplate positions cannot be measured (restricted regions), so the arrow is anchored straight to the nameplate again (allowed out of combat); during combat the addon leaves it alone, so there is no error any more.
