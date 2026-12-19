@@ -3004,6 +3004,13 @@ local function HelpGoals(e)
 		end
 	end
 
+	-- Nur die Ziele zeigen, die dem Mitspieler noch fehlen: erfüllte brauchen keine Hilfe (sind alle erfüllt, bleibt die volle Liste)
+	local open = {}
+	for _, goal in ipairs(goals) do
+		if not goal.done then open[#open + 1] = goal end
+	end
+	if #open > 0 then goals = open end
+
 	return goals
 end
 
@@ -3672,7 +3679,6 @@ end
 -- Aus den Zielpunkten einer Quest (Prozent der Zonenkarte) werden Gebiete: Punkte, die höchstens AREA_LINK Meter auseinander liegen, gehören
 -- zu einem Gebiet (Mittelpunkt und Radius in Meter). Gemerkt je Quest, solange QuestPoints dieselbe Punktliste liefert.
 ST.areaCache = {}
-local AREA_SIDES = 32   -- Ecken des Umrisses (mehr = weichere Ecken)
 local AREA_MIN_R, AREA_PAD = 20, 12
 function MV.Areas(id, points, w, h)
 	local AREA_LINK = cfg.areaLink or 150   -- Einstellung: Punkte bis zu diesem Abstand (Meter) bilden ein Gebiet
@@ -3705,28 +3711,42 @@ function MV.Areas(id, points, w, h)
 				local dx, dy = (points[m][1] - cx) / 100 * w, (points[m][2] - cy) / 100 * h
 				r = math.max(r, math.sqrt(dx * dx + dy * dy))
 			end
-			-- Umriss: ein 32-Eck (AREA_SIDES; weiche Ecken), dessen Seiten die Zielpunkte (mit AREA_PAD Rand) von außen berühren; Ecken in Metern um die Mitte (Osten, Norden)
-			local ex, ny = {}, {}
-			for i, m in ipairs(members) do
-				ex[i] = (points[m][1] - cx) / 100 * w
-				ny[i] = -(points[m][2] - cy) / 100 * h
+			-- Umriss: die konvexe Hülle der Zielpunkte (Ecken in Metern um die Mitte, Osten und Norden), mit AREA_PAD Rand rundherum; bei sehr kleinen
+			-- Gebieten (ein einzelner Punkt) mindestens AREA_MIN_R. Der Rand entsteht, indem um jede Ecke der Hülle ein kleiner Ring gelegt und davon
+			-- noch einmal die Hülle genommen wird.
+			local pts = {}
+			for i, m in ipairs(members) do pts[i] = { (points[m][1] - cx) / 100 * w, -(points[m][2] - cy) / 100 * h } end
+			local function Hull(list)
+				table.sort(list, function(p, q) if p[1] ~= q[1] then return p[1] < q[1] end return p[2] < q[2] end)
+				local function cross(o, p, q) return (p[1] - o[1]) * (q[2] - o[2]) - (p[2] - o[2]) * (q[1] - o[1]) end
+				local lower, upper = {}, {}
+				for _, pt in ipairs(list) do
+					while #lower >= 2 and cross(lower[#lower - 1], lower[#lower], pt) <= 0 do lower[#lower] = nil end
+					lower[#lower + 1] = pt
+				end
+				for i = #list, 1, -1 do
+					local pt = list[i]
+					while #upper >= 2 and cross(upper[#upper - 1], upper[#upper], pt) <= 0 do upper[#upper] = nil end
+					upper[#upper + 1] = pt
+				end
+				lower[#lower] = nil
+				upper[#upper] = nil
+				for _, pt in ipairs(upper) do lower[#lower + 1] = pt end
+				return lower   -- gegen den Uhrzeigersinn (y nach oben)
 			end
-			local hk = {}
-			for k = 1, AREA_SIDES do
-				local t = 2 * math.pi * (k - 1) / AREA_SIDES
-				local ux, uy = math.cos(t), math.sin(t)
-				local best = -math.huge
-				for i = 1, #members do best = math.max(best, ex[i] * ux + ny[i] * uy) end
-				hk[k] = math.max(AREA_MIN_R, best + AREA_PAD)
+			local hull = Hull(pts)
+			local pad = AREA_PAD
+			if r < AREA_MIN_R then pad = AREA_MIN_R end
+			local ring = {}
+			for _, v in ipairs(#hull > 0 and hull or pts) do
+				for k = 0, 11 do
+					local t = 2 * math.pi * k / 12
+					ring[#ring + 1] = { v[1] + pad * math.cos(t), v[2] + pad * math.sin(t) }
+				end
 			end
+			local out = Hull(ring)
 			local poly = {}
-			local det = math.sin(2 * math.pi / AREA_SIDES)
-			for k = 1, AREA_SIDES do
-				local k2 = k % AREA_SIDES + 1
-				local t1, t2 = 2 * math.pi * (k - 1) / AREA_SIDES, 2 * math.pi * (k2 - 1) / AREA_SIDES
-				poly[2 * k - 1] = (hk[k] * math.sin(t2) - hk[k2] * math.sin(t1)) / det
-				poly[2 * k] = (math.cos(t1) * hk[k2] - math.cos(t2) * hk[k]) / det
-			end
+			for i, v in ipairs(out) do poly[2 * i - 1], poly[2 * i] = v[1], v[2] end
 			areas[#areas + 1] = { x = cx, y = cy, r = math.max(AREA_MIN_R, r + AREA_PAD), count = #members, poly = poly }
 		end
 	end
@@ -3956,6 +3976,10 @@ end
 function MV.UWDrawInner(view)
 	local stat = MV.uwStat
 	stat.why = nil
+	if MV.AreaPins and MV.AreaPins.active then   -- die Gebiete kommen als Pins, nicht als Vielecke der Ebene; die Pins melden Größe und Umrisse (MV.mapHits)
+		for i = 1, #uwPolys do for _, t in ipairs(uwPolys[i]) do t:Hide() end end
+		return MV.AreaPins.Size(view)
+	end
 	if not (cfg.worldArea and cfg.mapAreas ~= false and view and view.canvas and view.ToCanvas) then
 		stat.why = ("aus: worldArea=%s, mapAreas=%s"):format(tostring(cfg.worldArea), tostring(cfg.mapAreas))
 		return MV.UWHide()
@@ -4017,11 +4041,182 @@ function MV.UWDraw(view)
 	if not ok then st.err = tostring(err) end
 	if MV.Avail and MV.Avail.PatrolUW then pcall(MV.Avail.PatrolUW, view) end
 end
+-- Gebiete auf UnrealWorld als Kreise (HereBeDragons-Pins), wie Polestar seine Markierungen setzt: die Vielecke der eigenen Ebene kamen dort nicht
+-- an, HereBeDragons-Pins übernimmt UnrealWorld dagegen zuverlässig (so stehen auch die "!" der annehmbaren Quests). Ein Pin je Gebiet, ein
+-- durchscheinender runder Fleck um dessen Mitte, so groß wie das Gebiet; die Größe folgt dem Zoom der Karte (MV.UWDraw gibt die Ansicht).
+-- Viele kleine Punkte je Gebiet (erster Versuch) ließen UnrealWorld stark ruckeln.
+do
+	local AP = { icons = {}, free = {} }
+	MV.AreaPins = AP
+	local DISC, MASK = "Interface/Buttons/WHITE8X8", "Interface/CharacterFrame/TempPortraitAlphaMask"
+	local function NewDisc()
+		local f = CreateFrame("Frame", nil, UIParent)
+		f:SetSize(40, 40)
+		f.tex = f:CreateTexture(nil, "ARTWORK")
+		f.tex:SetAllPoints()
+		f.tex:SetTexture(DISC)
+		local ok = pcall(function()
+			local m = f:CreateMaskTexture()
+			m:SetAllPoints(f.tex)
+			m:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+			f.tex:AddMaskTexture(m)
+		end)
+		if not ok then f.tex:SetTexture("Interface/AddOns/SexyQuestHelper/media/glow.tga") end
+		f:EnableMouse(false)
+		-- Träger der echten Fläche (Vieleck aus Stücken, MV.DrawPoly) in Einheiten der Zonenkarte; sein Maßstab folgt dem Zoom (AP.Size)
+		f.holder = CreateFrame("Frame", nil, f)
+		f.holder:SetSize(1, 1)
+		f.holder:SetPoint("CENTER", f, "CENTER")
+		f.pieces = {}
+		return f
+	end
+	-- Fläche wie auf der Minimap zeichnen (MV.DrawPoly mit denselben Werten: Rand 1,5 Bildschirmpixel, Füllung 0,16, Rand-Deckkraft 0,85; unter der Maus
+	-- heller, Rand doppelt, Füllung 0,5): der Rand gilt in Bildschirmpixeln, darum wird neu gezeichnet, wenn sich der Zoom merklich ändert
+	function AP.Redraw(f, lit)
+		if not (f.pv and f.col) then return end
+		local sc = math.max(0.0001, f.holder:GetScale())
+		local vx, vy = MV.polyX, MV.polyY
+		local n = #f.pv / 2
+		for i = 1, n do vx[i], vy[i] = f.pv[2 * i - 1], f.pv[2 * i] end
+		f.drawScale = sc
+		f.hasPoly = pcall(MV.DrawPoly, f.pieces, n, f.holder, f.holder, "CENTER", 0, 0, lit and MV.Bright(f.col) or f.col, (lit and 3 or 1.5) / sc, lit and 0.5 or 0.16, lit and 1 or 0.85) and true or false
+	end
+	function AP.Clear()
+		local P = LibStub("HereBeDragons-Pins-2.0", true)
+		if P then P:RemoveAllWorldMapIcons("SexyQuestHelperAreas") end
+		for _, f in ipairs(AP.icons) do f:Hide(); AP.free[#AP.free + 1] = f end
+		AP.icons, AP.sig = {}, nil
+	end
+	-- Größe der Flecken nach dem Zoom: Anteil an der Kartenbreite mal Breite der Fläche mal Zoom (Bildschirmeinheiten)
+	function AP.Size(view)
+		if not (view and view.width and view.scale) then return end
+		local hits = {}
+		for _, f in ipairs(AP.icons) do
+			local d = math.max(12, f.frac * view.width * view.scale)
+			local lit = MV.hoverIds and MV.hoverIds[f.qid] and true or false
+			if f.shown ~= d then
+				f.shown = d
+				f:SetSize(d, d)
+				if f.hasPoly and f.mapW then
+					local sc = math.max(0.0001, view.width * view.scale / f.mapW)
+					f.holder:SetScale(sc)
+					if not f.drawScale or math.abs(sc / f.drawScale - 1) > 0.1 then AP.Redraw(f, lit) end
+				end
+			end
+			if f.lit ~= lit then f.lit = lit; AP.Redraw(f, lit) end
+			-- Umriss in Koordinaten der Kartenfläche für Maus, Tooltip und Klick (MV.mapHits, wie bei den Vielecken der Ebene)
+			if view.canvas and view.ToCanvas and f.poly then
+				local cx, cy = view.ToCanvas(f.mapID, f.ax / 100, f.ay / 100)
+				if cx then
+					local pts, n, good = {}, #f.poly / 2, true
+					for i = 1, n do
+						local x, y = view.ToCanvas(f.mapID, (f.ax + f.poly[2 * i - 1] / f.mapW * 100) / 100, (f.ay - f.poly[2 * i] / f.mapH * 100) / 100)
+						if not x then good = false; break end
+						pts[2 * i - 1], pts[2 * i] = x, -y
+					end
+					if good then hits[#hits + 1] = { id = f.qid, pts = pts } end
+				end
+			end
+		end
+		MV.mapHits = #hits > 0 and hits or nil
+	end
+	-- Quests, deren Fläche unter dem Mauszeiger liegt: aus der Lage der Pins selbst (Zeiger gegen Mitte und Umriss), unabhängig davon, wo UnrealWorld
+	-- die Karte hinlegt. Die Mauslogik (HoverTick) nimmt das Ergebnis wie die Umrisse der anderen Karten.
+	function AP.HitIds()
+		if not AP.active or #AP.icons == 0 then return nil end
+		local cx, cy = GetCursorPosition()
+		local ids
+		for _, f in ipairs(AP.icons) do
+			if f.hasPoly and f.pv and f:IsVisible() and f:GetAlpha() > 0.05 then
+				local fx, fy = f:GetCenter()
+				local es = f:GetEffectiveScale()
+				if fx and es and es > 0 then
+					local sc = f.holder:GetScale()
+					local mx, my = (cx / es - fx) / sc, (cy / es - fy) / sc   -- in Einheiten der Zonenkarte (Meter), y nach oben
+					local pv, np, inside = f.pv, #f.pv / 2, false
+					local j = np
+					for i = 1, np do
+						local xi, yi, xj, yj = pv[2 * i - 1], pv[2 * i], pv[2 * j - 1], pv[2 * j]
+						if (yi > my) ~= (yj > my) and mx < (xj - xi) * (my - yi) / (yj - yi) + xi then inside = not inside end
+						j = i
+					end
+					if inside then ids = ids or {}; ids[#ids + 1] = f.qid end
+				end
+			end
+		end
+		return ids
+	end
+	function AP.Tick()
+		local P = LibStub("HereBeDragons-Pins-2.0", true)
+		if not (P and MV.UWActive()) or not (cfg.worldArea and cfg.mapAreas ~= false) then
+			if AP.sig then AP.Clear() end
+			AP.active = false
+			return
+		end
+		local list, mapID, w, h = MV.QuestAreaList()
+		if not list then
+			if AP.sig then AP.Clear() end
+			AP.active = false
+			return
+		end
+		local col = MV.AreaColor()
+		local parts = { tostring(mapID), tostring(col[1]), tostring(col[2]), tostring(col[3]) }
+		for _, q in ipairs(list) do
+			for _, a in ipairs(q.areas) do parts[#parts + 1] = q.id .. ":" .. tostring(a.x) .. ":" .. tostring(a.y) .. ":" .. #(a.poly or {}) end
+		end
+		local sig = table.concat(parts, ",")
+		AP.active = true
+		if sig == AP.sig then return end
+		AP.Clear()
+		AP.sig = sig
+		for _, q in ipairs(list) do
+			for _, a in ipairs(q.areas) do
+				local poly = a.poly
+				local n = poly and #poly / 2 or 0
+				if n >= 3 then
+					-- Mitte und Radius des Umrisses (in Pixeln der Zonenkarte)
+					local cx, cy = 0, 0
+					for i = 1, n do cx, cy = cx + poly[2 * i - 1], cy + poly[2 * i] end
+					cx, cy = cx / n, cy / n
+					local r = 0
+					for i = 1, n do r = math.max(r, math.sqrt((poly[2 * i - 1] - cx) ^ 2 + (poly[2 * i] - cy) ^ 2)) end
+					local f = table.remove(AP.free) or NewDisc()
+					f.frac = 2 * r / w
+					f.shown = nil
+					f.qid = q.id
+					f.col = col
+					f.mapW, f.mapH, f.mapID, f.ax, f.ay, f.poly = w, h, mapID, a.x, a.y, poly
+					f.lit = false
+					f.tex:SetVertexColor(col[1], col[2], col[3], 0.3)
+					-- die echte Fläche: Umriss relativ zur Mitte (y nach oben), als Vieleck in den Träger gezeichnet; ohne Erfolg bleibt der Kreis
+					f.pv = {}
+					local vx, vy = MV.polyX, MV.polyY
+					for i = 1, n do
+						f.pv[2 * i - 1], f.pv[2 * i] = poly[2 * i - 1] - cx, poly[2 * i] - cy
+						vx[i], vy[i] = f.pv[2 * i - 1], f.pv[2 * i]
+					end
+					f.drawScale = nil
+					AP.Redraw(f, false)
+					f.tex:SetShown(not f.hasPoly)
+					f.holder:SetShown(f.hasPoly)
+					local x, y = a.x + cx / w * 100, a.y - cy / h * 100
+					if P:AddWorldMapIconMap("SexyQuestHelperAreas", f, mapID, x / 100, y / 100, 0, "PIN_FRAME_LEVEL_TOPMOST") then
+						AP.icons[#AP.icons + 1] = f
+					else
+						AP.free[#AP.free + 1] = f
+					end
+				end
+			end
+		end
+	end
+end
+
 function MV.RegisterUW()
 	local uw = _G.UnrealWorldAPI
 	if MV.uwRegistered or not (uw and uw.RegisterLayer) then return end
 	MV.uwRegistered = true
 	pcall(uw.RegisterLayer, "SexyQuestHelper", MV.UWDraw, MV.UWHide)
+	C_Timer.NewTicker(0.6, function() pcall(MV.AreaPins.Tick) end)
 end
 
 -- Annehmbare Quests (Einstellung availQuests): ein gelbes "!" an jedem NPC und Objekt, bei dem du eine Quest annehmen könntest (Vorquest
@@ -4857,6 +5052,20 @@ local function MinimapOwned(o)
 	return false
 end
 
+-- Questtext (Beschreibung des Ziels, was zu tun ist) aus der Datenbank QuestieDB; höchstens 300 Zeichen. nil ohne Daten.
+function MV.QuestText(id)
+	local DB = _G.QuestDB
+	if type(id) ~= "number" or not (DB and DB.Get) then return nil end
+	local ok, t = pcall(DB.Get, id, "objectivesText")
+	if not (ok and type(t) == "table") then return nil end
+	local parts = {}
+	for _, line in ipairs(t) do if type(line) == "string" and line ~= "" then parts[#parts + 1] = line end end
+	if #parts == 0 then return nil end
+	local text = table.concat(parts, " ")
+	if #text > 300 then text = text:sub(1, 297):gsub("[\128-\191]+$", "") .. "..." end
+	return text
+end
+
 local function ShowAreaTip(owner, ids)
 	local cur = GameTooltip:IsShown() and GameTooltip:GetOwner() or nil
 	if cur and cur ~= owner and not (owner == MV.miniLayer and MinimapOwned(cur)) then return end
@@ -4871,6 +5080,8 @@ local function ShowAreaTip(owner, ids)
 			GameTooltip:AddLine(QuestName(id), 1, 0.82, 0.3)
 			local p = myProgress[id]
 			for _, text in ipairs(p and p.objs or {}) do GameTooltip:AddLine(tostring(text), 0.9, 0.87, 0.78, true) end
+			local qt = MV.QuestText(id)
+			if qt then GameTooltip:AddLine(qt, 0.65, 0.62, 0.55, true) end
 		end
 	end
 	if owner == MV.mapLayer and type(ids[1]) ~= "string" then GameTooltip:AddLine(T("Klick: im Questlog öffnen", "Click: open in quest log"), 0.6, 0.6, 0.6) end
@@ -4916,6 +5127,8 @@ function MV.ShowMiniTip(ids)
 				lines[#lines + 1] = "|cffffd24d" .. tostring(QuestName(id)) .. "|r"
 				local p = myProgress[id]
 				for _, text in ipairs(p and p.objs or {}) do lines[#lines + 1] = "|cffe6ddc7" .. tostring(text) .. "|r" end
+				local qt = MV.QuestText(id)
+				if qt then lines[#lines + 1] = "|cffa69e8c" .. qt .. "|r" end
 			end
 		end
 		if type(ids[1]) ~= "string" then
@@ -4973,6 +5186,10 @@ function MV.HoverTick()
 			local scale = canvas:GetEffectiveScale()
 			ids = HitIds(MV.mapHits, mx / scale - canvas:GetLeft(), my / scale - canvas:GetTop())
 			owner, surface = MV.mapLayer, "map"
+		end
+		if not ids and MV.AreaPins and MV.mapLayer then   -- UnrealWorld: die Pins der Gebiete (siehe AreaPins.HitIds)
+			ids = MV.AreaPins.HitIds()
+			if ids then owner, surface = MV.mapLayer, "map" end
 		end
 		if not ids and MV.miniHits and Minimap:IsVisible() and Minimap:IsMouseOver() and MV.miniLayer then
 			local mx, my = GetCursorPosition()
@@ -5184,7 +5401,7 @@ do
 			downX = nil
 			if (button ~= "LeftButton" and button ~= "MiddleButton") or not dx0 or not MV.hoverKey or MV.hoverKey == "" then return end
 			local map = _G.WorldMapFrame
-			local onMap = map and map:IsShown() and MV.tipOwner == MV.mapLayer
+			local onMap = ((map and map:IsShown()) or (MV.AreaPins and MV.AreaPins.active)) and MV.tipOwner == MV.mapLayer
 			local onMini = MV.miniLayer and MV.tipOwner == MV.miniLayer and Minimap:IsMouseOver() and not MV.miniWrapped   -- ohne eigenes Skript (siehe WrapMinimapClick): Mittelklick
 			if not (onMap or onMini) then return end   -- nur ein Gebiet der Weltkarte oder der Minimap unter der Maus
 			-- Weltkarte: Linksklick. Minimap: Mittelklick, denn ein Linksklick setzt dort Blizzards Ping (und lässt sich nicht abfangen)
@@ -6014,8 +6231,14 @@ function MV.MiniSegments(row, left, own, mates, ownCol, right, bottom, info)
 	local n = 1 + (mates and #mates or 0)
 	local total = row:GetWidth() - left - (right or 0)
 	local gap = 3
-	local segW = math.max(4, (total - gap * (n - 1)) / n)
 	local g = ownCol or MV.OwnClassColor()   -- du in deiner Klassenfarbe
+	-- Mitspieler ohne Addon (Stand unbekannt, Zustand "none") bekommen nur etwa 5 % der Leiste; der Rest teilt sich auf die Spieler mit Stand
+	local unknownN = 0
+	for i = 2, n do if mates[i - 1].state == "none" then unknownN = unknownN + 1 end end
+	local avail = total - gap * (n - 1)
+	local unknownW = math.max(4, avail * 0.05)
+	local knownW = n > unknownN and math.max(4, (avail - unknownN * unknownW) / (n - unknownN)) or avail
+	local x = left
 	for i = 1, n do
 		local sg = row.segs[i]
 		if not sg then
@@ -6023,13 +6246,16 @@ function MV.MiniSegments(row, left, own, mates, ownCol, right, bottom, info)
 			row.segs[i] = sg
 		end
 		local frac, known, r, gg, b = own, true, g[1], g[2], g[3]
+		local segW = knownW
 		if i > 1 then
 			local m = mates[i - 1]
 			frac, known = MV.Fraction(m.text, m.state)
 			r, gg, b = ClassColor(m.name)
+			if m.state == "none" then segW = unknownW end
 		end
 		sg.bg:ClearAllPoints()
-		sg.bg:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", left + (i - 1) * (segW + gap), bottom or 3)
+		sg.bg:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, bottom or 3)
+		x = x + segW + gap
 		sg.bg:SetSize(segW, MV.SEG_H)
 		sg.bg:SetColorTexture(SexyEditModeUI.EDGE[1], SexyEditModeUI.EDGE[2], SexyEditModeUI.EDGE[3], known and 1 or 0.45)
 		sg.fill:ClearAllPoints()
