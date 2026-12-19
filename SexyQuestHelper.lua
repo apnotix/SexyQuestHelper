@@ -7676,6 +7676,9 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 		print("|cffe8c26aSexyQuestHelper|r Oberflaeche nicht initialisiert (Fehler beim Laden?)")
 		return
 	end
+	-- hide | show | toggle | list [Fenster]: Fenster ein-/ausblenden (gemeinsam in SexyEditMode)
+	local semLib = LibStub("SexyEditMode-1.0", true)
+	if semLib and semLib.SlashWindows and semLib:SlashWindows("SexyQuestHelper", arg) then return end
 	arg = (arg or ""):lower()
 	if arg == "minimap" then
 		SexyQuestHelper_ToggleMinimapButton()
