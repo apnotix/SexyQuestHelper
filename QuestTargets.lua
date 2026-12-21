@@ -1614,6 +1614,59 @@ function frame.UpdateCooldowns()
 	end
 end
 
+-- Questgegenstand benutzbar: sein Knopf leuchtet golden und atmet. Benutzbar heißt: nicht in der Abklingzeit und der Client meldet das Ziel (Monster
+-- oder Ort) in Reichweite (IsQuestLogSpecialItemInRange wie Blizzards eigener Questknopf: 1 in Reichweite, 0 außerhalb, nil ohne Reichweite).
+-- Fehlt die Funktion, zählt ein anvisiertes Ziel in Reichweite des Gegenstands (IsItemInRange). Ohne Angabe leuchtet nichts.
+local function ItemInRange(row)
+	local id = row.questId
+	local idx = id and C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(id)
+	local fn = IsQuestLogSpecialItemInRange or (C_QuestLog and C_QuestLog.IsQuestLogSpecialItemInRange)
+	if fn and idx then
+		local ok, r = pcall(fn, idx)
+		if ok and r ~= nil then return r == 1 or r == true end
+	end
+	if UnitExists("target") then
+		local fn2 = (C_Item and C_Item.IsItemInRange) or IsItemInRange
+		if fn2 and row.itemID then
+			local ok, r = pcall(fn2, row.itemID, "target")
+			if ok and r ~= nil then return r == 1 or r == true end
+		end
+	end
+	return false
+end
+
+function frame.UpdateItemGlow()
+	local on = Get("itemGlow", true)
+	for _, row in ipairs(rows) do
+		local lit = on and row:IsShown() and row.itemID and not row.cdDuration and not editing and ItemInRange(row) or false
+		if lit then
+			if not row.itemGlow then
+				local g = row.over:CreateTexture(nil, "BACKGROUND", nil, 4)
+				g:SetBlendMode("ADD")
+				g:SetAllPoints(row.face)
+				g:SetColorTexture(ui.GOLD[1], ui.GOLD[2], ui.GOLD[3], 1)
+				row.itemGlow = g
+				local ag = g:CreateAnimationGroup()
+				ag:SetLooping("BOUNCE")
+				local a = ag:CreateAnimation("Alpha")
+				a:SetFromAlpha(0.15)
+				a:SetToAlpha(0.6)
+				a:SetDuration(0.7)
+				a:SetSmoothing("IN_OUT")
+				row.itemGlowAnim = ag
+			end
+			row.itemGlow:Show()
+			if not row.itemGlowAnim:IsPlaying() then row.itemGlowAnim:Play() end
+		elseif row.itemGlow and row.itemGlow:IsShown() then
+			row.itemGlowAnim:Stop()
+			row.itemGlow:Hide()
+		end
+	end
+end
+C_Timer.NewTicker(0.3, function()
+	if frame:IsShown() then frame.UpdateItemGlow() end
+end)
+
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "QUEST_LOG_UPDATE",
 	"QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED",
@@ -1760,6 +1813,9 @@ ev:SetScript("OnEvent", function(_, event)
 				{ type = "check", name = T("Benutzbare Questgegenstände zeigen", "Show usable quest items"),
 					get = function() return Get("showItems", true) end,
 					set = function(v) Cfg().showItems = v and true or false; Apply() end },
+				{ type = "check", name = T("Questgegenstand leuchtet, wenn er benutzbar ist", "Quest item glows when it can be used"),
+					get = function() return Get("itemGlow", true) end,
+					set = function(v) Cfg().itemGlow = v and true or false; frame.UpdateItemGlow() end },
 				{ type = "check", name = T("Nach Entfernung sortieren", "Sort by distance"),
 					get = function() return Get("sortDistance", true) end,
 					set = function(v) Cfg().sortDistance = v and true or false; Apply() end },

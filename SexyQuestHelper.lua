@@ -97,6 +97,7 @@ local DEFAULTS = {
 	availTurn = false,         -- fertige Quests als gelbes "?" am Abgabe-NPC auf Karte und Minimap
 	availRep = false,          -- wiederholbare Quests (Tagesquests ...) auch als annehmbar zeigen (blaues "!")
 	availExplored = false,     -- Symbole in unerforschten Gebieten verbergen
+	availTypes = true,         -- Quest-Art (Eskorte, Dungeon, Raid, PvP, Gruppe) im Tooltip der Karten-Symbole
 	availLow = false,          -- annehmbare Quests: auch graue (zu niedrige) zeigen, mit grauem Symbol
 	availQuests = false,       -- annehmbare Quests (Vorquest erledigt) als gelbes "!" auf Weltkarte und Minimap (braucht QuestieDB)
 	worldLift = 30,            -- Pixel, um die der Strahl über dem Abgabe-NPC angehoben wird (sonst steckt sein Fuß im Boden)
@@ -1306,6 +1307,17 @@ MakeFont("SexyQuestHelperSmall", "Inter.ttf", 11, 0.95, 0.92, 0.86)
 local HEADER_H, QUEST_H, INFO_H, CARD_GAP, BAND_H = 30, 24, 20, 8, 30
 local TONES = SexyEditModeUI.TONES   -- Etikettenfarben (SexyEditMode; mit Daylight UI dessen Farben)
 
+-- Eskorte-Quests: Forever liefert für sie keinen Quest-Tag (gemessen: Zimmix' Große Flucht, tagID leer). Darum eine eigene Liste: ein paar
+-- bekannte Quests und alles, was mit /sqh escort <Quest-ID> eingetragen wird (SexyQuestHelperDB.escort).
+local ESCORT_SEED = { [1222] = true, [1270] = true, [97331] = true }
+function MV.IsEscort(id)
+	if not id then return false end
+	local db = _G.SexyQuestHelperDB
+	local mine = db and db.escort and db.escort[id]
+	if mine == false then return false end   -- von dir ausgetragen
+	return mine == true or ESCORT_SEED[id] == true
+end
+
 -- Gruppen-, Elite- und Dungeonquests: Etikett aus dem Questlog ("Elite", "Gruppe 3", "Dungeon"), nil ohne Besonderheit. Nur für
 -- Quests im eigenen Questlog (für fremde kennt das Spiel die Angaben nicht). Gemerkt bis zum nächsten Scan (DoScan leert ST.tags).
 ST.tags = {}
@@ -1340,6 +1352,7 @@ function MV.QuestTag(id)
 		for _, p in ipairs(parts) do if p == text then return end end
 		parts[#parts + 1] = text
 	end
+	if MV.IsEscort(id) then add(T("Eskorte", "Escort")) end
 	if elite then add(eliteText) end
 	-- tagID 1 ist "Gruppe": dann zählt die empfohlene Gruppengröße
 	if tagName and tagName ~= "" and tagID ~= 1 and not tagName:find(eliteText, 1, true) then add(tagName) end
@@ -4228,6 +4241,38 @@ do
 	local PER_TICK, MAX_SPOTS, SPAWN_GAP = 300, 6, 28   -- SPAWN_GAP: Abstand (Prozent der Karte, x mal 1,5) zwischen zwei Orten desselben NPCs, wie bei Questie
 	local ICON, ICON_REP, ICON_TURN = "Interface\\GossipFrame\\AvailableQuestIcon", "Interface\\GossipFrame\\DailyQuestIcon", "Interface\\GossipFrame\\ActiveQuestIcon"
 
+	-- Quest-Art für den Tooltip der Karten-Symbole: das Spiel kennt sie über den Quest-Tag (C_QuestLog.GetQuestTagInfo / GetQuestTagInfo; tagID 84 Eskorte,
+	-- 81 Dungeon, 62 Raid, 41 PvP, 1 Gruppe). Ob der Client das auch für noch nicht angenommene Quests liefert, ist offen: dann bleibt es leer
+	-- (und wird nach 30 s neu gefragt, damit die Art nach dem Annehmen erscheint).
+	local TYPE_BY_TAG = { [84] = "escort", [81] = "dungeon", [62] = "raid", [41] = "pvp", [1] = "group" }
+	local TYPE_INFO = {   -- Buchstabe, Farbe, Name
+		escort = { "E", 0.35, 0.85, 1, T("Eskorte", "Escort") },
+		dungeon = { "D", 0.75, 0.55, 1, "Dungeon" },
+		raid = { "R", 1, 0.5, 0.2, "Raid" },
+		pvp = { "P", 1, 0.3, 0.3, "PvP" },
+		group = { "G", 1, 0.82, 0.3, T("Gruppe", "Group") },
+	}
+	AV.typeInfo = TYPE_INFO
+	AV.types = {}
+	function AV.TypeOf(id)
+		if cfg.availTypes == false or not id then return nil end
+		local c, now = AV.types[id], GetTime()
+		if c and (c[1] or now - c[2] < 30) then return c[1] or nil end
+		local tagID
+		pcall(function()
+			if C_QuestLog and C_QuestLog.GetQuestTagInfo then
+				local info = C_QuestLog.GetQuestTagInfo(id)
+				tagID = info and tonumber(info.tagID)
+			elseif GetQuestTagInfo then
+				tagID = tonumber((GetQuestTagInfo(id)))
+			end
+		end)
+		local key = tagID and TYPE_BY_TAG[tagID] or nil
+		if not key and MV.IsEscort(id) then key = "escort" end
+		AV.types[id] = { key or false, now }
+		return key
+	end
+
 	-- Nach dem Gespräch korrigieren (wie Questie): bietet ein NPC eine Tages- oder Wochenquest, die wir ihm zuschreiben, beim Ansprechen nicht an,
 	-- gilt sie bis zum nächsten Tageswechsel als nicht annehmbar (SexyQuestHelperDB.availHidden[Quest] = Ablaufzeit). Eine angebotene Quest gilt wieder.
 	function AV.Hidden(id)
@@ -4580,11 +4625,15 @@ do
 		local lines = {}
 		for _, id in ipairs(v.quests) do
 			if v.turn then
-				lines[#lines + 1] = QuestName(id)
+				local kind = AV.TypeOf(id)
+				lines[#lines + 1] = kind and (QuestName(id) .. " (" .. TYPE_INFO[kind][5] .. ")") or QuestName(id)
 			else
 				local ok, name, ql = pcall(function() return QuestDB.Get(id, "name"), QuestDB.Get(id, "questLevel") end)
 				name = ok and name or ("Quest " .. id)
-				lines[#lines + 1] = (ql and tonumber(ql) and tonumber(ql) > 0) and ("[" .. ql .. "] " .. name) or name
+				local text = (ql and tonumber(ql) and tonumber(ql) > 0) and ("[" .. ql .. "] " .. name) or name
+				local kind = AV.TypeOf(id)
+				if kind then text = text .. " (" .. TYPE_INFO[kind][5] .. ")" end
+				lines[#lines + 1] = text
 			end
 		end
 		return v.name or "?", lines, v.turn and "?" or "!"
@@ -4674,11 +4723,28 @@ do
 		if not name then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:AddLine((mark or "!") .. " " .. tostring(name), 1, 0.82, 0.3)
-		for _, text in ipairs(lines or {}) do GameTooltip:AddLine(text, 0.9, 0.87, 0.78, true) end
+		-- Umbrechen verengt den Tooltip auf die Breite der Überschrift (der Questname rutschte in zwei Zeilen): nur sehr lange Namen umbrechen
+		for _, text in ipairs(lines or {}) do GameTooltip:AddLine(text, 0.9, 0.87, 0.78, #text > 60) end
 		GameTooltip:Show()
+		-- Andere Addons (Daylight UI) verengen den Tooltip trotzdem auf die Breite der Überschrift: Breite nach der längsten Zeile erzwingen
+		pcall(function()
+			local widest = 0
+			for i = 1, GameTooltip:NumLines() do
+				local fs = _G["GameTooltipTextLeft" .. i]
+				if fs then
+					if i > 1 and fs:GetStringWidth() > 0 and fs:GetText() and #fs:GetText() <= 60 then fs:SetWordWrap(false) end
+					widest = math.max(widest, fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth())
+				end
+			end
+			if widest > 0 then
+				if GameTooltip.SetMinimumWidth then GameTooltip:SetMinimumWidth(widest + 24) end
+				GameTooltip:Show()
+			end
+		end)
 	end
 	local function Leave(self)
 		GameTooltip:Hide()
+		if GameTooltip.SetMinimumWidth then pcall(GameTooltip.SetMinimumWidth, GameTooltip, 0) end   -- Mindestbreite gehört nur diesem Tooltip
 		if AV.hoverIcon == self then
 			AV.hoverIcon = nil
 			if self.paths then PatrolRefresh() end
@@ -4780,8 +4846,8 @@ do
 		MV.miniHits = #hits > 0 and hits or nil
 	end
 
-	-- Gespräch mit einem NPC (GOSSIP_SHOW): was er anbietet oder schon im Log hat, gilt wieder; Tages- und Wochenquests, die wir ihm zuschreiben und die
-	-- fehlen, werden bis zum Tageswechsel ausgeblendet. Nur, wenn die Liste vollständig ist (jede Quest mit Nummer).
+	-- Gespräch mit einem NPC (GOSSIP_SHOW): was er anbietet oder schon im Log hat, gilt wieder; Quests, die wir ihm zuschreiben und die
+	-- fehlen, werden ausgeblendet (Tages- und Wochenquests bis zum Tageswechsel, andere eine Stunde). Nur, wenn die Liste vollständig ist (jede Quest mit Nummer).
 	local function Daily(id)
 		local f = tonumber(QuestDB.Get(id, "questFlags")) or 0
 		return f % 8192 >= 4096 or f % 65536 >= 32768
@@ -4836,9 +4902,10 @@ do
 					for _, pin in ipairs(st.pins) do
 						if pin.key == key then
 							for _, id in ipairs(pin.quests) do
-								if not offered[id] and Daily(id) and Eligible(id) then
+								if not offered[id] and Eligible(id) then
+									-- Tages-/Wochenquest: bis zum Tageswechsel; jede andere Quest (z. B. fehlender Ruf, den die Datenbank nicht kennt): eine Stunde
 									SexyQuestHelperDB.availHidden = SexyQuestHelperDB.availHidden or {}
-									SexyQuestHelperDB.availHidden[id] = ResetEnd()
+									SexyQuestHelperDB.availHidden[id] = Daily(id) and ResetEnd() or (GetServerTime() + 3600)
 									AV.elig[id] = nil
 								end
 							end
@@ -7474,6 +7541,14 @@ frame:SetScript("OnEvent", function(_, event, ...)
 							if MV.Avail then MV.Avail.Reset() end
 							if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
 						end },
+					{ type = "check", behavior = true, nopreview = true,
+						name = T("Quest-Art im Tooltip der Symbole zeigen (Eskorte, Dungeon, Raid, PvP, Gruppe)", "Show the quest type in the tooltip of the icons (escort, dungeon, raid, PvP, group)"),
+						get = function() return cfg.availTypes ~= false end,
+						set = function(v)
+							cfg.availTypes = v and true or false
+							if MV.Avail then MV.Avail.Reset(); MV.Avail.types = {} end
+							if MV.UpdateMapAreas then pcall(MV.UpdateMapAreas) end
+						end },
 					{ type = "slider", behavior = true, nopreview = true, min = 0, max = 120, step = 5,
 						name = T("Strahl über dem Abgabe-NPC anheben (Pixel)", "Raise the beam above the turn-in NPC (pixels)"),
 						get = function() return cfg.worldLift or 30 end,
@@ -7682,6 +7757,25 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 	arg = (arg or ""):lower()
 	if arg == "minimap" then
 		SexyQuestHelper_ToggleMinimapButton()
+		return
+	end
+	-- escort <Quest-ID>: Quest als Eskorte-Quest eintragen oder wieder austragen; ohne ID: die eigene Liste zeigen
+	if arg == "escort" or arg:find("^escort%s") then
+		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+		local id = tonumber(arg:match("^escort%s+(%d+)"))
+		SexyQuestHelperDB.escort = SexyQuestHelperDB.escort or {}
+		if not id then
+			local ids = {}
+			for qid, on in pairs(SexyQuestHelperDB.escort) do if on then ids[#ids + 1] = qid end end
+			table.sort(ids)
+			say(T("Eigene Eskorte-Quests: ", "Your escort quests: ") .. (#ids > 0 and table.concat(ids, ", ") or "-") .. T("  (/sqh escort <Quest-ID> trägt ein oder aus)", "  (/sqh escort <quest id> adds or removes)"))
+			return
+		end
+		local on = not MV.IsEscort(id)
+		SexyQuestHelperDB.escort[id] = on
+		if MV.Avail then MV.Avail.types = {}; MV.Avail.Reset() end
+		ST.tags = {}
+		say(("Quest %d: %s"):format(id, on and T("ist jetzt eine Eskorte-Quest", "is now an escort quest") or T("keine Eskorte-Quest mehr", "no longer an escort quest")))
 		return
 	end
 	if arg == "test" then

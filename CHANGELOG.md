@@ -1,6 +1,10 @@
 # Changelog
 
 ## 1.0.38
+- Map icons: if an NPC you talk to does not offer a quest the data says he has (e.g. a missing reputation the database does not know, like "A Ring of Gems" at Nelanna Keeneye), the "!" is hidden for an hour; before this correction only applied to daily and weekly quests (until the daily reset). Quests he does offer count again.
+- Quest actions: the button of a quest item glows golden and breathes while it can be used (not on cooldown and the target - mob or place - is in range, as reported by the game like Blizzard's own quest button). Switchable ("Quest item glows when it can be used"); if the client gives no range for an item, it does not glow.
+- Fix: the tooltip of a map icon no longer wraps a quest name that is wider than the title into a second line: the tooltip grows to the width of the name (only very long names wrap).
+- New: the quest type (escort, dungeon, raid, PvP, group) is shown in the tooltip of the map and minimap icons. The type comes from the quest tag of the game. Forever gives no tag for escort quests (measured), so they come from an own list: a few known quests plus everything you add with `/sqh escort <quest id>` (again to remove; without id it lists yours). The list label of such a quest shows "Escort" too. Switchable in the map settings ("Show the quest type in the tooltip of the icons").
 - Console commands: `/sqh hide`, `/sqh show`, `/sqh toggle` and `/sqh list` hide, show or list the windows of the addon; add a window name (or part of it) to address a single window. Needs the new SexyEditMode.
 - Ping arrow: when you ping a mob, the addon also sends its GUID and name to the group (addon message "M"). Group members with the addon recognize the pinged mob right away, without waiting for your target to arrive or guessing from the ping text. (The mob's position is unknown to you as well, so it is not sent.)
 - Ping arrow: it also shows when the pinged mob is outside the view (beside or behind you): the arrow stays anchored to the mob's nameplate, which the client keeps in range, and is clamped to the screen edge, so it shows the direction there.
