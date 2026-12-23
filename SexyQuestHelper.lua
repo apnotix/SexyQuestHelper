@@ -3585,38 +3585,13 @@ local function QuestPoints(id, wanted, zoneKey)
 	if HasQuestieDB() then pcall(function()
 		local obj = QuestDB.Get(id, "objectives") or {}
 		if wanted.areaId and QuestDB.Get(id, "zoneOrSort") == wanted.areaId then belongsHere = true end
-		-- Laufwege wandernder Monster: ihre Punkte zählen wie Spawns (Gebiet, Entfernung, Quest-Aktionen), die Wege zeichnet die Karte als Linien
-		local routes = {}
-		local function Route(wp)
-			if type(wp) ~= "table" then return end
-			for areaId, list in pairs(wp) do
-				if type(list) == "table" and AreaMatches(areaId, wanted) then
-					for _, path in ipairs(list) do
-						if type(path) == "table" and #path > 1 and #routes < 6 then
-							routes[#routes + 1] = path
-							local lx, ly
-							for _, c in ipairs(path) do
-								-- nur alle 1,5 Prozent der Karte ein Punkt: die Gebiete rechnen mit höchstens 400
-								if #points < 300 and c[1] and c[1] >= 0 and c[2] and (not lx or math.abs(c[1] - lx) + math.abs(c[2] - ly) >= 1.5) then
-									points[#points + 1], lx, ly = c, c[1], c[2]
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-		local function npc(npcId)
-			AddSpawns(points, NpcDB.Get(npcId, "spawns"), wanted)
-			Route(NpcDB.Get(npcId, "waypoints"))
-		end
+		local function npc(npcId) AddSpawns(points, NpcDB.Get(npcId, "spawns"), wanted) end
 		local function object(objectId) AddSpawns(points, ObjectDB.Get(objectId, "spawns"), wanted) end
 
 		local function Part(fn)
-			local before, routed = #points, #routes
+			local before = #points
 			fn()
-			local part = { routes = {} }
-			for i = routed + 1, #routes do part.routes[#part.routes + 1] = routes[i] end
+			local part = {}
 			for i = before + 1, #points do part[#part + 1] = points[i] end
 			parts[#parts + 1] = part
 		end
@@ -3846,42 +3821,6 @@ function MV.OpenPoints(id, points)
 	return f
 end
 
--- Laufwege der offenen Ziele als Linien. list: Ergebnis von MV.QuestAreaList (nil = nur ausblenden); place(x, y in Prozent) -> Punkt
--- relativ zu anchor TOPLEFT (y nach unten negativ); je Karte (tag) ein eigener Vorrat an Linien
-MV.routeLines = {}
-function MV.DrawRoutes(tag, list, layer, anchor, place, thick)
-	local pool = MV.routeLines[tag]
-	if not pool then pool = {}; MV.routeLines[tag] = pool end
-	local used, col = 0, list and MV.AreaColor()
-	for _, q in ipairs(list or {}) do
-		local parts = ST.pointsCache[q.id] and ST.pointsCache[q.id].parts
-		local goals = myProgress[q.id] and myProgress[q.id].goals
-		for j, part in ipairs(parts or {}) do
-			local g = goals and #goals == #parts and goals[j]
-			if not (g and (g.finished or ((g.need or 0) > 0 and (g.have or 0) >= g.need))) then
-				for _, path in ipairs(part.routes) do
-					local px, py
-					for i = 1, math.min(#path, 80) do
-						local x, y = place(path[i][1], path[i][2])
-						if x and px then
-							used = used + 1
-							local l = pool[used]
-							if not l then l = layer:CreateLine(nil, "OVERLAY"); pool[used] = l end
-							l:SetColorTexture(col[1], col[2], col[3], 0.9)
-							l:SetThickness(thick)
-							l:SetStartPoint("TOPLEFT", anchor, px, py)
-							l:SetEndPoint("TOPLEFT", anchor, x, y)
-							l:Show()
-						end
-						px, py = x, y
-					end
-				end
-			end
-		end
-	end
-	for i = used + 1, #pool do pool[i]:Hide() end
-end
-
 -- Offene (nicht fertige, nicht ausgeblendete) Quests des Gebiets mit ihren Gebieten: { { id, areas }, ... }, dazu Karte, Spielerposition und Größe
 function MV.QuestAreaList()
 	local mapID, mapName = ZoneMap()
@@ -3961,11 +3900,10 @@ function MV.UpdateMapAreas()
 		MV.mapLayer = MV.FrameUnder(canvas)
 		MV.mapLayer:SetAllPoints(canvas)
 	end
-	local used, routed = 0, false
+	local used = 0
 	-- Mit dem Addon UnrealWorld zeichnet dessen Ebene (MV.UWDraw) die Flächen, nicht diese Funktion; hier nur anstoßen, wenn sich etwas geändert hat
 	if MV.UWActive() then
 		for i = 1, #mapPolys do for _, t in ipairs(mapPolys[i]) do t:Hide() end end
-		MV.DrawRoutes("map")
 		local stamp = tostring(MV.hoverKey or "") .. "|" .. tostring(MV.areaRev or 0)
 		if stamp ~= MV.uwStamp then
 			MV.uwStamp = stamp
@@ -4000,8 +3938,6 @@ function MV.UpdateMapAreas()
 				local ok, u, v = pcall(O.CanvasFromWorldPos, c, wx, wy)
 				if ok and type(u) == "number" and type(v) == "number" then return u * cw, -v * ch end
 			end
-			MV.DrawRoutes("map", list, MV.mapLayer, canvas, Project, rim * 1.5)
-			routed = true
 			for _, q in ipairs(list) do
 				for _, a in ipairs(q.areas) do
 					if a.poly then
@@ -4030,7 +3966,6 @@ function MV.UpdateMapAreas()
 			end
 		end
 	end
-	if not routed then MV.DrawRoutes("map") end
 	if used == 0 then MV.mapHits = nil end
 	for i = used + 1, #mapPolys do
 		for _, t in ipairs(mapPolys[i]) do t:Hide() end
@@ -4118,20 +4053,6 @@ function MV.UWDraw(view)
 	local ok, err = pcall(MV.UWDrawInner, view)
 	if not ok then st.err = tostring(err) end
 	if MV.Avail and MV.Avail.PatrolUW then pcall(MV.Avail.PatrolUW, view) end
-	pcall(MV.UWRoutes, view)
-end
-function MV.UWRoutes(view)
-	local list, mapID
-	if cfg.worldArea and cfg.mapAreas ~= false and view and view.canvas and view.ToCanvas then list, mapID = MV.QuestAreaList() end
-	if not list then return MV.DrawRoutes("uw") end
-	if not MV.routeLayer then MV.routeLayer = MV.FrameUnder(view.canvas) end
-	if MV.routeLayer:GetParent() ~= view.canvas then MV.routeLayer:SetParent(view.canvas) end
-	MV.routeLayer:SetAllPoints(view.canvas)
-	MV.routeLayer:SetFrameLevel((view.level or 1) + 4)
-	MV.DrawRoutes("uw", list, MV.routeLayer, view.canvas, function(xp, yp)
-		local x, y = view.ToCanvas(mapID, xp / 100, yp / 100)
-		if x then return x, -y end
-	end, 2 * (view.px or 1))
 end
 -- Gebiete auf UnrealWorld als Kreise (HereBeDragons-Pins), wie Polestar seine Markierungen setzt: die Vielecke der eigenen Ebene kamen dort nicht
 -- an, HereBeDragons-Pins übernimmt UnrealWorld dagegen zuverlässig (so stehen auch die "!" der annehmbaren Quests). Ein Pin je Gebiet, ein

@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Walking routes of quest mobs (from QuestieDB): the route is drawn as a line on the world map (with the quest areas switched on), and it counts as a place of the quest, so the area and "Quest actions" reach along the whole route. Finished goals are left out.
+- Removed again: the walking routes of quest mobs on the world map (they did not show and made the map stutter).
 - New key binding "Tracked mob: target and ping" (Options > Key Bindings > AddOns > SexyQuestHelper): targets, marks and pings the last reported tracked mob. It also works in combat for mobs tracked before the fight (the other tracked mobs as far as the macro length allows). Needs a full restart of the game (key bindings file).
 - New: track a mob in Quest actions: Alt+click its entry (a star marks it; again to stop). On a collapsed entry ("+N") all mobs of the quest are tracked. When a tracked mob shows up nearby (nameplate, target or mouseover), a card in the look of "Interrupt now" appears (red glow, big name, quest, counter and progress bar), with sound. Click the card to target, mark and ping the mob, like its entry in Quest actions (out of combat only). It disappears after 15 seconds (adjustable, 0 = stays), when the mob is dead, when no open quest needs it any more, when you stop tracking it or right click the card (duration, position, sound and channel under "Tracking alert" in /sem). Needs a full restart of the game (new file).
 - First-time setup: new tile "Tracking alert". The setup opens once more at the next login, with the tile marked NEW.
