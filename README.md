@@ -56,6 +56,8 @@ Mit dem Haken **„Gemeinsamen Stil nutzen (SexyEditMode)“** oben in der Darst
 
 Nach dem ersten Start öffnet sich ein Fenster mit Kacheln: Questvergleich, Quests in der Nähe, Mitspielern helfen und Quest-Aktionen mit ihrer Vorschau (Klick = ein/aus) und die Markierungen in der Welt (beides, Questgeber, Gebiet, aus). Kleine Kacheln schalten die Kartensymbole und den Verfolgen-Alarm (Alt+Klick auf einen Eintrag der Quest-Aktionen). Mit `/sem setup SexyQuestHelper` kommst du jederzeit zurück.
 
+Für verfolgte Monster gibt es eine eigene Taste (Optionen > Tastaturbelegung > AddOns > SexyQuestHelper): sie visiert das zuletzt gemeldete an, markiert und pingt es.
+
 ## 📥 Installation
 
 1. Ordner `SexyQuestHelper` in dein `Interface/AddOns`-Verzeichnis des Forever-Clients kopieren.

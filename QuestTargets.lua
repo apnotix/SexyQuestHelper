@@ -537,7 +537,7 @@ local function Portrait(row, id)
 end
 
 -- Verfolgte Monster (Alt+Klick auf einen Eintrag), nach Namen gespeichert: taucht eins in der Nähe auf, meldet sich der Alarm (FollowAlert.lua)
-local followSeen, followAt = {}, {}
+local followSeen, followAt, followLast = {}, {}, nil   -- followLast: zuletzt gemeldetes Monster (Taste)
 local function Followed(name) local f = Cfg().follow; return f ~= nil and name ~= nil and f[name] == true end
 -- row.follows: die Monster, die der Eintrag vertritt (eingeklappt alle der Quest, sonst nur seines)
 local function RowFollowed(row)
@@ -775,6 +775,7 @@ local function CheckFollow(seen)
 			for _, g in ipairs(quests) do
 				if g.name == name and not g.item then
 					followAt[name] = now
+					followLast = name
 					if SexyQuestHelperAPI and SexyQuestHelperAPI.FollowAlert then SexyQuestHelperAPI.FollowAlert(name, g.quest, g.have, g.need) end
 					break
 				end
@@ -793,7 +794,7 @@ local function FollowStatus(name)
 end
 
 local function ScanNear()
-	local seen = {}
+	local seen, dead = {}, {}
 	local plates, secret, units = 0, 0, {}
 	nearDebug.tapped = 0
 	if C_NamePlate and C_NamePlate.GetNamePlates then
@@ -807,6 +808,10 @@ local function ScanNear()
 	for _, unit in ipairs(units) do
 		UnitStill(unit)
 		pcall(function()
+			if UnitExists(unit) and UnitIsDead(unit) then
+				local name = Public(UnitName(unit))
+				if type(name) == "string" then dead[name] = true end
+			end
 			if UnitExists(unit) and UnitCanAttack("player", unit) and not UnitIsPlayer(unit) and not UnitIsDead(unit)
 				and not Tapped(unit) then   -- von anderen getaggte Mobs zählen nicht
 				local name = Public(UnitName(unit))
@@ -833,6 +838,10 @@ local function ScanNear()
 	nearNew.ready = true
 	near = seen
 	CheckFollow(seen)
+	-- tot und kein lebender gleichen Namens in der Nähe: der Alarm dafür geht weg
+	for name in pairs(dead) do
+		if not seen[name] and SexyQuestHelperAPI and SexyQuestHelperAPI.FollowDead then SexyQuestHelperAPI.FollowDead(name) end
+	end
 	if changed then
 		UpdateNear()
 		-- Reihenfolge ändert sich (Monster in der Nähe zuerst): neu aufbauen, nicht im Kampf (gesicherte Knöpfe)
@@ -1098,6 +1107,33 @@ for i = 1, HK.MAX do
 		end
 	end)
 end
+
+-- Taste für verfolgte Monster (nur über die Tastenbelegungen des Spiels). Ihr Makro ist das des zuletzt gemeldeten Monsters; die anderen
+-- verfolgten stehen davor, soweit die 255 Zeichen reichen (das gemeldete gewinnt, weil es als letztes anvisiert wird). Im Kampf lässt sich
+-- das Makro nicht ändern: deshalb wird es auch beim Kampfbeginn gesetzt, noch vor der Kampfsperre.
+do
+	local b = CreateFrame("Button", "SexyQuestHelperFollowKey", UIParent, "SecureActionButtonTemplate")
+	b:RegisterForClicks("AnyUp")
+	b:SetAttribute("useOnKeyDown", false)
+	b:SetAttribute("type", "macro")
+	local function Sync()
+		if InCombatLockdown() then return end
+		local names = {}
+		for name in pairs(Cfg().follow or {}) do names[#names + 1] = name end
+		table.sort(names)
+		local main = Followed(followLast) and followLast or names[1]
+		local macro = main and MacroFor(main, Get("markSkull", true), Get("aliveOnly", true)) or ""
+		for _, name in ipairs(names) do
+			local line = "/targetexact " .. name .. NL
+			if name ~= main and #line + #macro <= 255 then macro = line .. macro end
+		end
+		b:SetAttribute("macrotext", macro)
+	end
+	b:SetScript("PreClick", Sync)
+	b:RegisterEvent("PLAYER_REGEN_DISABLED")
+	b:SetScript("OnEvent", Sync)
+end
+_G["BINDING_NAME_CLICK SexyQuestHelperFollowKey:LeftButton"] = T("Verfolgtes Monster: anvisieren und anpingen", "Tracked mob: target and ping")
 
 -- Dieselben Knöpfe stehen auch in den Tastenbelegungen des Spiels (Bindings.xml im Addon-Ordner, nicht in der .toc; Optionen > Tastenbelegung >
 -- AddOns > SexyQuestHelper): das Spiel verwaltet und speichert die Belegung selbst, auch wenn die eigene Taste hier einmal verloren geht.
