@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- New: track a mob in Quest actions: Alt+click its entry (a star marks it; again to stop). On a collapsed entry ("+N") all mobs of the quest are tracked. When a tracked mob shows up nearby (nameplate, target or mouseover), a card in the look of "Interrupt now" appears (red glow, big name, quest, counter and progress bar), with sound. Click the card to target, mark and ping the mob, like its entry in Quest actions (out of combat only). It stays until no open quest needs the mob any more, you stop tracking it or right click the card (position, sound and channel under "Tracking alert" in /sem). Needs a full restart of the game (new file).
+
 ## 1.0.38
 - Map icons: if an NPC you talk to does not offer a quest the data says he has (e.g. a missing reputation the database does not know, like "A Ring of Gems" at Nelanna Keeneye), the "!" is hidden for an hour; before this correction only applied to daily and weekly quests (until the daily reset). Quests he does offer count again.
 - Quest actions: the button of a quest item glows golden and breathes while it can be used (not on cooldown and the target - mob or place - is in range, as reported by the game like Blizzard's own quest button). Switchable ("Quest item glows when it can be used"); if the client gives no range for an item, it does not glow.

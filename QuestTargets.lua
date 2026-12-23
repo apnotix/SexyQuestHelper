@@ -536,6 +536,32 @@ local function Portrait(row, id)
 	end
 end
 
+-- Verfolgte Monster (Alt+Klick auf einen Eintrag), nach Namen gespeichert: taucht eins in der Nähe auf, meldet sich der Alarm (FollowAlert.lua)
+local followSeen, followAt = {}, {}
+local function Followed(name) local f = Cfg().follow; return f ~= nil and name ~= nil and f[name] == true end
+-- row.follows: die Monster, die der Eintrag vertritt (eingeklappt alle der Quest, sonst nur seines)
+local function RowFollowed(row)
+	for _, name in ipairs(row.follows or {}) do
+		if Followed(name) then return true end
+	end
+	return false
+end
+local function ShowStars()
+	for _, row in ipairs(rows) do
+		if row.star then row.star:SetShown(not row.itemID and RowFollowed(row)) end
+	end
+end
+local function ToggleFollow(row)
+	Cfg().follow = Cfg().follow or {}
+	local on = not RowFollowed(row)
+	for _, name in ipairs(row.follows or {}) do
+		Cfg().follow[name] = on or nil
+		followSeen[name], followAt[name] = nil, nil   -- steht es schon in der Nähe, meldet es sich gleich
+	end
+	ShowStars()
+	print("|cffe8c26aSexyQuestHelper|r " .. (on and T("Verfolge: ", "Tracking: ") or T("Nicht mehr verfolgt: ", "No longer tracked: ")) .. table.concat(row.follows or {}, ", "))
+end
+
 local function GetRow(i)
 	local row = rows[i]
 	if row then return row end
@@ -575,6 +601,11 @@ local function GetRow(i)
 	row.over = CreateFrame("Frame", nil, row)
 	row.over:SetAllPoints()
 	row.over:SetFrameLevel(row:GetFrameLevel() + 5)
+	row.star = row.over:CreateTexture(nil, "OVERLAY")   -- Stern: dieses Monster wird verfolgt
+	row.star:SetSize(14, 14)
+	row.star:SetPoint("TOPLEFT", row.face, "TOPLEFT", -3, 3)
+	row.star:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
+	row.star:Hide()
 	row.hl = row.over:CreateTexture(nil, "HIGHLIGHT")
 	row.hl:SetAllPoints()
 	row.hl:SetColorTexture(1, 1, 1, 0.12)
@@ -602,6 +633,10 @@ local function GetRow(i)
 	row.moreBg:Hide()
 	-- Mittelklick klappt die Quest auf oder zu (kein gesichertes Makro dafür: type3 bleibt leer, das Umschalten läuft danach)
 	row:HookScript("OnClick", function(self, button)
+		if button == "LeftButton" and IsAltKeyDown() and self:IsMouseOver() and not editing and not self.itemID and self.mob then
+			ToggleFollow(self)
+			return
+		end
 		if button ~= "MiddleButton" or not self.expandKey or editing then return end
 		frame.expanded = frame.expanded or {}
 		frame.expanded[self.expandKey] = (not frame.expanded[self.expandKey]) or nil
@@ -626,6 +661,10 @@ local function GetRow(i)
 		if not editing then
 			GameTooltip:AddLine(T("Klick: anvisieren (das Monster muss in Sichtweite sein)", "Click: target (the mob must be in sight)"), 0.6, 0.6, 0.6)
 			GameTooltip:AddLine(T("Rechtsklick: in den Gruppenchat schreiben", "Right click: post to group chat"), 0.6, 0.6, 0.6)
+			local many = #(self.follows or {})
+			GameTooltip:AddLine(RowFollowed(self) and T("Alt+Klick: nicht mehr verfolgen", "Alt+click: stop tracking")
+				or many > 1 and T("Alt+Klick: alle %d Monster der Quest verfolgen", "Alt+click: track all %d mobs of the quest"):format(many)
+				or T("Alt+Klick: verfolgen (Hinweis, wenn es in der Nähe auftaucht)", "Alt+click: track (notice when it shows up nearby)"), 0.6, 0.6, 0.6)
 			if self.expandKey and (self.moreCount or 0) > 0 then
 				GameTooltip:AddLine(T("Mittelklick: %d weitere Monster zeigen", "Middle click: show %d more mobs"):format(self.moreCount), 0.6, 0.6, 0.6)
 			elseif self.expandKey and self.expanded then
@@ -724,6 +763,35 @@ local function Tapped(unit)
 	if denied then nearDebug.tapped = (nearDebug.tapped or 0) + 1 end
 	return denied
 end
+-- Verfolgtes Monster neu in der Nähe: melden, solange eine offene Quest es noch braucht; höchstens alle 30 Sekunden je Monster
+-- (Namensschilder flackern am Rand der Reichweite)
+local function CheckFollow(seen)
+	local list = Cfg().follow
+	if not (list and next(list)) then return end
+	local now, quests = GetTime(), nil
+	for name in pairs(list) do
+		if seen[name] and not followSeen[name] and now - (followAt[name] or -1e9) > 30 then
+			quests = quests or Gather()
+			for _, g in ipairs(quests) do
+				if g.name == name and not g.item then
+					followAt[name] = now
+					if SexyQuestHelperAPI and SexyQuestHelperAPI.FollowAlert then SexyQuestHelperAPI.FollowAlert(name, g.quest, g.have, g.need) end
+					break
+				end
+			end
+		end
+	end
+	followSeen = seen
+end
+
+-- Für den stehenden Alarm: Quest und Zähler, solange das Monster verfolgt wird und eine offene Quest es braucht; sonst nil
+local function FollowStatus(name)
+	if not Followed(name) then return nil end
+	for _, g in ipairs(Gather()) do
+		if g.name == name and not g.item then return g.quest or "", g.have, g.need end
+	end
+end
+
 local function ScanNear()
 	local seen = {}
 	local plates, secret, units = 0, 0, {}
@@ -764,6 +832,7 @@ local function ScanNear()
 	end
 	nearNew.ready = true
 	near = seen
+	CheckFollow(seen)
 	if changed then
 		UpdateNear()
 		-- Reihenfolge ändert sich (Monster in der Nähe zuerst): neu aufbauen, nicht im Kampf (gesicherte Knöpfe)
@@ -772,7 +841,9 @@ local function ScanNear()
 	end
 end
 C_Timer.NewTicker(0.5, function()
-	if frame:IsShown() and Get("grayAway", true) and not editing then ScanNear() end
+	local follow = Cfg().follow
+	-- verfolgte Monster werden auch gesucht, wenn das Fenster gerade nichts zeigt
+	if not editing and ((frame:IsShown() and Get("grayAway", true)) or (Get("enabled", true) and follow and next(follow))) then ScanNear() end
 end)
 
 -- Das Symbol des gerade anvisierten Monsters bekommt einen goldenen, dickeren Rand
@@ -1208,13 +1279,15 @@ function Apply()   -- die lokale Variable von oben
 	local firstOnly = Get("compactFirst", true)
 	frame.firstOnly = firstOnly
 	frame.expanded = frame.expanded or {}
-	local expandKeyOf, moreOf = {}, {}
+	local expandKeyOf, moreOf, namesOf = {}, {}, {}
 	if firstOnly then
 		local rep = {}
 		for _, g in ipairs(list) do
 			local k = not g.item and (g.questId or g.quest) or nil
 			if k then
 				expandKeyOf[g] = k
+				namesOf[k] = namesOf[k] or {}
+				namesOf[k][#namesOf[k] + 1] = g.name
 				if not rep[k] or (not near[rep[k].name] and near[g.name]) then rep[k] = g end
 			end
 		end
@@ -1415,6 +1488,7 @@ function Apply()   -- die lokale Variable von oben
 				row.expandKey = k
 				row.moreCount = moreOf[g] or 0
 				row.expanded = k and frame.expanded[k] or nil
+				row.follows = g.item and {} or (k and not row.expanded and namesOf[k]) or { g.name }
 				row.more:SetText("+" .. row.moreCount)
 				row.more:SetShown(row.moreCount > 0)
 				row.moreBg:SetShown(row.moreCount > 0)
@@ -1430,6 +1504,7 @@ function Apply()   -- die lokale Variable von oben
 					if g.npc then ids[g.name] = g.npc end   -- aus QuestieDB; bleibt gespeichert
 					Portrait(row, not editing and ids[g.name] or nil)
 				end
+				row.star:SetShown(not g.item and RowFollowed(row))
 				row:SetAttribute("type1", "macro")
 				row:SetAttribute("macrotext1", editing and "" or (g.item and ("/use item:" .. g.item) or MacroFor(g.name, mark, aliveOnly)))
 				-- Rechtsklick: ins Gruppen-/Schlachtzugsgespräch schreiben, was man braucht (zum Absprechen); allein passiert nichts
@@ -1548,6 +1623,11 @@ end
 
 RebuildSoon = Soon
 SexyQuestHelperAPI = SexyQuestHelperAPI or {}
+SexyQuestHelperAPI.FollowStatus = FollowStatus
+-- dasselbe Klick-Makro wie ein Eintrag (anvisieren, anpingen, Totenkopf), für die Alarm-Karte
+SexyQuestHelperAPI.TargetMacro = function(name)
+	return MacroFor(name, Get("markSkull", true), Get("aliveOnly", true))
+end
 SexyQuestHelperAPI.ApplyTargets = function() Apply() end   -- gemeinsamer Stil geändert (SexyQuestHelper.lua)
 -- Quest-Aktionen ein- oder ausschalten (Ersteinrichtung, SexyQuestHelper.lua)
 SexyQuestHelperAPI.TargetsEnabled = function() return Get("enabled", true) and true or false end
@@ -1691,7 +1771,7 @@ ev:SetScript("OnEvent", function(_, event)
 		-- Profildaten fuer SexyEditMode (Einstellungen und Fensterpositionen; ohne die gelernten Orte und ausgeblendeten Quests)
 		if SEM.RegisterProfile then
 			SEM:RegisterProfile("SexyQuestHelper", { db = function() return SexyQuestHelperDB end,
-				keys = { "cfg", "editMode", "helpMode", "nearMode", "targets", "notes", "pos", "minimap" } })
+				keys = { "cfg", "editMode", "helpMode", "nearMode", "targets", "followAlert", "notes", "pos", "minimap" } })
 		end
 		SEM:Register(frame, {
 			name = "SexyQuestHelper: " .. T("Quest-Aktionen", "Quest actions"),
