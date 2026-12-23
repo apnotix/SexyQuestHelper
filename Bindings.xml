@@ -4,4 +4,5 @@
   <Binding name="CLICK SexyQuestHelperHot3:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
   <Binding name="CLICK SexyQuestHelperHot4:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
   <Binding name="CLICK SexyQuestHelperHot5:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
+  <Binding name="CLICK SexyQuestHelperFollowKey:LeftButton" category="BINDING_HEADER_SEXYQUESTHELPER"></Binding>
 </Bindings>

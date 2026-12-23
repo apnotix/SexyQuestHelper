@@ -17,6 +17,7 @@ local BAND = { 0.18, 0.08, 0.07, 1 }
 local BG = { 0.08, 0.065, 0.05, 1 }
 local GOLD = { 0.94, 0.75, 0.29 }
 local DEFAULT_SOUND = "kit:RAID_WARNING"
+local DEFAULT_SECONDS = 15   -- so lange steht die Karte; 0 = bis die Quest das Monster nicht mehr braucht
 local GLOW_TEX = "Interface\\AddOns\\SexyQuestHelper\\media\\glow128.tga"
 local BACKDROP = {
 	bgFile = "Interface\\Buttons\\WHITE8x8",
@@ -288,11 +289,12 @@ combat:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_DISABLED" then click:Hide() else SyncClick() end
 end)
 
--- Der Alarm bleibt stehen, bis keine offene Quest das Monster mehr braucht, das Verfolgen beendet wird oder Rechtsklick ihn schließt
-local soundAt = -1e9
+-- Der Alarm geht nach der eingestellten Zeit weg, wenn das Monster tot ist, keine offene Quest es mehr braucht, das Verfolgen beendet
+-- wird oder per Rechtsklick
+local soundAt, shownAt = -1e9, 0
 local function Alert(mob, quest, have, need)
 	if not Get("enabled", true) or editing then return end
-	shown = mob
+	shown, shownAt = mob, GetTime()
 	Fill(mob, quest, have, need)
 	panel:Show()
 	SyncClick()
@@ -326,7 +328,8 @@ card:SetScript("OnUpdate", function(_, elapsed)
 	since = 0
 	if not shown or editing or not SexyQuestHelperAPI.FollowStatus then return end
 	local quest, have, need = SexyQuestHelperAPI.FollowStatus(shown)
-	if not quest then
+	local seconds = Get("seconds", DEFAULT_SECONDS)
+	if not quest or (seconds > 0 and GetTime() - shownAt >= seconds) then
 		Close()
 	else
 		questPill:Set("lack", quest)
@@ -353,6 +356,7 @@ end
 
 SexyQuestHelperAPI = SexyQuestHelperAPI or {}
 SexyQuestHelperAPI.FollowAlert = Alert
+SexyQuestHelperAPI.FollowDead = function(mob) if mob == shown then Close() end end
 -- für die Ersteinrichtung (SexyQuestHelper.lua)
 SexyQuestHelperAPI.FollowEnabled = function() return Get("enabled", true) and true or false end
 SexyQuestHelperAPI.SetFollowEnabled = SetEnabled
@@ -364,8 +368,8 @@ login:SetScript("OnEvent", function()
 		name = "SexyQuestHelper: " .. T("Verfolgen-Alarm", "Tracking alert"),
 		category = T("Quests", "Quests"),
 		addon = "SexyQuestHelper", group = "sqh", groupName = "SexyQuestHelper",
-		description = T("Hinweis mit Ton, wenn ein verfolgtes Monster in der Nähe auftaucht (Alt+Klick in den Quest-Aktionen).",
-			"Notice with sound when a tracked mob shows up nearby (Alt+click in Quest actions)."),
+		description = T("Hinweis mit Ton, wenn ein verfolgtes Monster in der Nähe auftaucht (Alt+Klick in den Quest-Aktionen). Eine Taste zum Anvisieren und Anpingen belegst du in den Tastaturbelegungen des Spiels unter AddOns.",
+			"Notice with sound when a tracked mob shows up nearby (Alt+click in Quest actions). Bind a key to target and ping it in the game's key bindings under AddOns."),
 		db = Cfg().frame,
 		live = { frame = card, enter = SampleEnter, leave = SampleLeave },
 		visibility = false,   -- die Karte zeigt und versteckt sich selbst
@@ -379,6 +383,8 @@ login:SetScript("OnEvent", function()
 			{ type = "check", name = T("Hinweis zeigen", "Show the notice"),
 				get = function() return Get("enabled", true) end,
 				set = SetEnabled },
+			{ type = "slider", name = T("Sichtbar (Sekunden, 0 = bis Quest fertig)", "Visible (seconds, 0 = until quest done)"), min = 0, max = 60, step = 5,
+				get = function() return Get("seconds", DEFAULT_SECONDS) end, set = function(v) Cfg().seconds = v end },
 			{ type = "check", name = T("Ton abspielen", "Play a sound"),
 				get = function() return Get("sound", true) end,
 				set = function(v) Cfg().sound = v and true or false; if v then PlayAlert() end end },
