@@ -54,7 +54,7 @@ Mit dem Haken **„Gemeinsamen Stil nutzen (SexyEditMode)“** oben in der Darst
 
 ## 🧭 Ersteinrichtung
 
-Nach dem ersten Start öffnet sich ein Fenster mit Kacheln: Questvergleich, Quests in der Nähe, Mitspielern helfen und Quest-Aktionen mit ihrer Vorschau (Klick = ein/aus) und die Markierungen in der Welt (beides, Questgeber, Gebiet, aus). Mit `/sem setup SexyQuestHelper` kommst du jederzeit zurück.
+Nach dem ersten Start öffnet sich ein Fenster mit Kacheln: Questvergleich, Quests in der Nähe, Mitspielern helfen und Quest-Aktionen mit ihrer Vorschau (Klick = ein/aus) und die Markierungen in der Welt (beides, Questgeber, Gebiet, aus). Kleine Kacheln schalten die Kartensymbole und den Verfolgen-Alarm (Alt+Klick auf einen Eintrag der Quest-Aktionen). Mit `/sem setup SexyQuestHelper` kommst du jederzeit zurück.
 
 ## 📥 Installation
 

@@ -7632,9 +7632,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
 					fr.icon:SetAlpha(npc and 1 or 0.12)
 				end
 				SEM:RegisterSetup("SexyQuestHelper", {
-					version = 2,   -- Stand 2: Symbole auf der Karte. Wer die Einrichtung früher beendet hat, bekommt sie einmal wieder, mit NEU an den neuen Kacheln
+					version = 3,   -- Stand 2: Symbole auf der Karte, Stand 3: Verfolgen-Alarm. Wer die Einrichtung früher beendet hat, bekommt sie einmal wieder, mit NEU an den neuen Kacheln
 					tiles = true, bigColumns = 4, tileHeight = 280, choiceHeight = 190,   -- Kachel-Ansicht: je Fenster eine Kachel mit Vorschau, darunter die Markierungen
-				smallColumns = 3, smallTitle = T("Symbole auf Karte und Minimap (braucht QuestieDB)", "Icons on the map and the minimap (needs QuestieDB)"),
+				smallColumns = 3, smallTitle = T("Kartensymbole (brauchen QuestieDB) und Hinweise", "Map icons (need QuestieDB) and notices"),
 				title = T("Willkommen bei SexyQuestHelper", "Welcome to SexyQuestHelper"),
 				intro = T("Wähle, was angezeigt werden soll. Jede Kachel zeigt, wie es aussieht. Alles lässt sich später im Einstellungsfenster (/sem) ändern.",
 					"Choose what should be shown. Each tile shows what it looks like. You can change everything later in the settings window (/sem)."),
@@ -7658,6 +7658,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
 					MapToggle("availRep", T("Wiederholbare Quests", "Repeatable quests"), T("Blaues „!“ für Tages- und Wochenquests", "Blue \"!\" for daily and weekly quests")),
 					MapToggle("availLow", T("Graue Quests", "Gray quests"), T("Zu niedrige Quests mit grauem „!“", "Too-low quests with a gray \"!\"")),
 					MapToggle("availExplored", T("Nur Erkundetes", "Explored only"), T("Symbole in unerforschten Gebieten verbergen", "Hide icons in unexplored areas")),
+					{ name = T("Verfolgen-Alarm", "Tracking alert"), hint = T("Alt+Klick in den Quest-Aktionen, mit Ton", "Alt+click in Quest actions, with sound"), since = 3,
+						get = function() return SexyQuestHelperAPI.FollowEnabled and SexyQuestHelperAPI.FollowEnabled() end,
+						set = function(v) if SexyQuestHelperAPI.SetFollowEnabled then SexyQuestHelperAPI.SetFollowEnabled(v) end end },
 				},
 				choices = {
 					{ name = T("Markierungen in der Welt", "Markers in the world"),

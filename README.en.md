@@ -54,7 +54,7 @@ With the tick **"Use the shared style (SexyEditMode)"** at the top of the look s
 
 ## 🧭 First-time setup
 
-After the first start a window with tiles opens: quest comparison, quests nearby, help your group and quest actions with their preview (click = on/off) and the markers in the world (both, quest giver, area, off). `/sem setup SexyQuestHelper` brings it back any time.
+After the first start a window with tiles opens: quest comparison, quests nearby, help your group and quest actions with their preview (click = on/off) and the markers in the world (both, quest giver, area, off). Small tiles switch the map icons and the tracking alert (Alt+click an entry in Quest actions). `/sem setup SexyQuestHelper` brings it back any time.
 
 ## 📥 Installation
 
