@@ -29,6 +29,7 @@ Cleanup.lua
 WorldArrow.lua
 PingArrow.lua
 BossDisplays.lua
+FollowAlert.lua
 QuestTargets.lua
 Minimap.lua
 News.lua
