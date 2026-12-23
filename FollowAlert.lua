@@ -303,6 +303,11 @@ local function Alert(mob, quest, have, need)
 	end
 end
 
+local function SetEnabled(v)
+	Cfg().enabled = v and true or false
+	if not v then Close() end
+end
+
 local function Preview()
 	Fill(T("Beispiel-Monster", "Sample mob"), T("Beispiel-Quest", "Sample quest"), 3, 8)
 	panel:Show()
@@ -348,6 +353,9 @@ end
 
 SexyQuestHelperAPI = SexyQuestHelperAPI or {}
 SexyQuestHelperAPI.FollowAlert = Alert
+-- für die Ersteinrichtung (SexyQuestHelper.lua)
+SexyQuestHelperAPI.FollowEnabled = function() return Get("enabled", true) and true or false end
+SexyQuestHelperAPI.SetFollowEnabled = SetEnabled
 
 local login = CreateFrame("Frame")
 login:RegisterEvent("PLAYER_LOGIN")
@@ -370,7 +378,7 @@ login:SetScript("OnEvent", function()
 		settings = {
 			{ type = "check", name = T("Hinweis zeigen", "Show the notice"),
 				get = function() return Get("enabled", true) end,
-				set = function(v) Cfg().enabled = v and true or false; if not v then Close() end end },
+				set = SetEnabled },
 			{ type = "check", name = T("Ton abspielen", "Play a sound"),
 				get = function() return Get("sound", true) end,
 				set = function(v) Cfg().sound = v and true or false; if v then PlayAlert() end end },
