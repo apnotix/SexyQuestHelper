@@ -3859,11 +3859,36 @@ local function QuestRoutes(id, wanted, mapID)
 	return c
 end
 
+-- fn(route) für jeden Laufweg der noch offenen Ziele der Quest
+local function OpenRoutes(id, wanted, mapID, fn)
+	local c = QuestRoutes(id, wanted, mapID)
+	local goals = myProgress[id] and myProgress[id].goals
+	for _, r in ipairs(c) do
+		local g = goals and #goals == c.parts and goals[r.part]
+		if not (g and (g.finished or ((g.need or 0) > 0 and (g.have or 0) >= g.need))) then fn(r) end
+	end
+end
+
+-- Meter bis zum nächsten Punkt eines offenen Laufwegs, nil ohne Laufweg (für die Quest-Aktionen, unabhängig von der Karte)
+function MV.RouteDistance(id, wanted, mapID, px, py, width, height)
+	if not HasQuestieDB() then return nil end
+	local best
+	OpenRoutes(id, wanted, mapID, function(r)
+		for _, c in ipairs(r.path) do
+			if c[1] and c[2] and c[1] >= 0 then
+				local d = MV.Closest({ c }, px, py, width, height)
+				if not best or d < best then best = d end
+			end
+		end
+	end)
+	return best
+end
+
 -- Alle Laufwege der offenen Ziele in der eigenen Zone (1 s gemerkt, die Karte fragt oft)
 function MV.ZoneRoutes()
 	if MV.testRoute then return MV.testRoute end
 	if zoneRoutes and GetTime() - zoneRoutes.at < 1 then return zoneRoutes end
-	local out = { at = GetTime(), key = "" }
+	local out = { at = GetTime(), key = "", info = {} }   -- info[i]: Quest und Monster zu Weg i
 	zoneRoutes = out
 	local mapID, mapName = ZoneMap()
 	if not (mapID and HasQuestieDB()) then return out end
@@ -3871,15 +3896,11 @@ function MV.ZoneRoutes()
 	local wanted, keys = Wanted(mapID, GetRealZoneText(), mapName), {}
 	for id in pairs(myLogIds) do
 		if not IsQuestHidden(id) and MV.InLog(id) and not MV.IsReady(id) then
-			local c = QuestRoutes(id, wanted, mapID)
-			local goals = myProgress[id] and myProgress[id].goals
-			for _, r in ipairs(c) do
-				local g = goals and #goals == c.parts and goals[r.part]
-				if not (g and (g.finished or ((g.need or 0) > 0 and (g.have or 0) >= g.need))) then
-					out[#out + 1] = r.path
-					keys[#keys + 1] = id .. ":" .. r.npc
-				end
-			end
+			OpenRoutes(id, wanted, mapID, function(r)
+				out[#out + 1] = r.path
+				out.info[#out] = { id = id, npc = r.npc }
+				keys[#keys + 1] = id .. ":" .. r.npc
+			end)
 		end
 	end
 	table.sort(keys)
@@ -3892,13 +3913,16 @@ end
 function MV.TestRoute(npcId)
 	MV.testRoute, zoneRoutes = nil, nil
 	if not (npcId and HasQuestieDB()) then return nil end
-	local out = { key = "test" .. npcId }
+	local out = { key = "test" .. npcId, info = {} }
 	for areaId, list in pairs(NpcDB.Get(npcId, "waypoints") or {}) do
 		local mapID = AreaToMap(areaId)
 		if mapID and type(list) == "table" then
 			out.mapID = mapID
 			for _, path in ipairs(list) do
-				if type(path) == "table" and #path > 1 then out[#out + 1] = path end
+				if type(path) == "table" and #path > 1 then
+					out[#out + 1] = path
+					out.info[#out] = { npc = npcId }
+				end
 			end
 			break
 		end
@@ -3913,6 +3937,7 @@ local routePool, routeSig, routeUsed = {}, nil, 0
 function MV.HideRoutes()
 	for i = 1, routeUsed do routePool[i]:Hide() end
 	routeUsed, routeSig = 0, nil
+	MV.routeSegs, MV.routeHot = nil, nil
 end
 
 -- place(x, y in Prozent der Zone) -> Punkt auf der Kartenfläche von links oben (y nach unten negativ)
@@ -3932,7 +3957,9 @@ function MV.DrawRoutes(canvas, routes, place, thick)
 	if layer:GetParent() ~= canvas then layer:SetParent(canvas) end
 	layer:SetAllPoints(canvas)
 	layer:SetFrameLevel(2015)   -- wie Questie: über der Fläche von UnrealWorld und OpenMap
-	for _, path in ipairs(routes) do
+	local segs = {}
+	MV.routeSegs, MV.routeThick = segs, thick
+	for n, path in ipairs(routes) do
 		local px, py, lx, ly
 		for i = 1, #path do
 			local c = path[i]
@@ -3950,12 +3977,75 @@ function MV.DrawRoutes(canvas, routes, place, thick)
 					l:SetStartPoint("TOPLEFT", canvas, px, py)
 					l:SetEndPoint("TOPLEFT", canvas, x, y)
 					l:Show()
+					segs[routeUsed] = { px, py, x, y, info = routes.info[n], line = l }
 				end
 				px, py = x, y
 			end
 		end
 	end
 end
+-- Maus über einem Laufweg der Weltkarte: die Quests und Monster der Wege darunter ({ [npc .. ":" .. quest] = info }), sonst nil
+function MV.RouteHit()
+	local segs, layer, map = MV.routeSegs, MV.routeLayer, _G.WorldMapFrame
+	local sc = map and map:IsShown() and map.ScrollContainer
+	if not (segs and layer and sc and sc:IsMouseOver() and layer:GetLeft()) or (MV.Avail and MV.Avail.hoverIcon) then return nil end
+	local mx, my = GetCursorPosition()
+	local scale = layer:GetEffectiveScale()
+	local x, y = mx / scale - layer:GetLeft(), my / scale - layer:GetTop()   -- wie die Linien: von links oben, y nach unten negativ
+	local tol, hit = (MV.routeThick or 2) * 3, nil
+	for _, s in ipairs(segs) do
+		local dx, dy = s[3] - s[1], s[4] - s[2]
+		local len = dx * dx + dy * dy
+		local t = len > 0 and math.max(0, math.min(1, ((x - s[1]) * dx + (y - s[2]) * dy) / len)) or 0
+		local ex, ey = s[1] + t * dx - x, s[2] + t * dy - y
+		if s.info and ex * ex + ey * ey <= tol * tol then
+			hit = hit or {}
+			hit[s.info.npc .. ":" .. (s.info.id or 0)] = s.info
+		end
+	end
+	return hit
+end
+
+-- Tooltip zum getroffenen Weg und die Wege des Monsters hervorheben; hit = nil nimmt beides zurück
+function MV.RouteHover(hit)
+	local keys = {}
+	for k in pairs(hit or {}) do keys[#keys + 1] = k end
+	table.sort(keys)
+	local key = table.concat(keys, ",")
+	local layer = MV.routeLayer
+	if key == (MV.routeHot or "") and (key == "" or (GameTooltip:IsShown() and GameTooltip:GetOwner() == layer)) then return end
+	MV.routeHot = key
+	local npcs = {}
+	for _, info in pairs(hit or {}) do npcs[info.npc] = true end
+	local col = MV.AreaColor()
+	for _, s in ipairs(MV.routeSegs or {}) do
+		local on = s.info and npcs[s.info.npc]
+		local c = on and MV.Bright(col) or col
+		s.line:SetColorTexture(c[1], c[2], c[3], on and 1 or 0.9)
+		s.line:SetThickness(on and MV.routeThick * 1.8 or MV.routeThick)
+	end
+	if not (hit and layer) then
+		if layer and GameTooltip:GetOwner() == layer then GameTooltip:Hide() end
+		return
+	end
+	GameTooltip:SetOwner(layer, "ANCHOR_CURSOR")
+	local last
+	for _, k in ipairs(keys) do   -- nach Monster sortiert: sein Name einmal, darunter seine Quests
+		local info = hit[k]
+		if info.npc ~= last then
+			local name = tostring(NpcDB.Get(info.npc, "name") or info.npc)
+			if last then GameTooltip:AddLine(" ") GameTooltip:AddLine(name, 1, 0.82, 0.3) else GameTooltip:SetText(name, 1, 0.82, 0.3) end
+			last = info.npc
+		end
+		if info.id then
+			GameTooltip:AddLine(tostring(QuestName(info.id)), 0.95, 0.92, 0.86)
+			local p = myProgress[info.id]
+			for _, text in ipairs(p and p.objs or {}) do GameTooltip:AddLine(tostring(text), 0.75, 0.72, 0.65) end
+		end
+	end
+	GameTooltip:Show()
+end
+
 function MV.RouteCount() return #MV.ZoneRoutes(), routeUsed end
 -- /sqh route debug (bei offener Karte): alles, woran eine unsichtbare Linie liegen kann
 function MV.RouteDebug(say)
@@ -5467,6 +5557,9 @@ function MV.HoverTick()
 			end
 		end
 	end
+	-- ein Laufweg unter der Maus geht dem Gebiet vor (die Linie ist schmal, wer sie trifft, meint sie)
+	local route = MV.RouteHit and MV.RouteHit()
+	if route then ids, owner = nil, nil end
 	-- Gebiet unter der Maus geändert: neu zeichnen (die Gebiete leuchten stärker)
 	local key = ids and table.concat(ids, ",") or ""
 	if key ~= (MV.hoverKey or "") then
@@ -5495,6 +5588,7 @@ function MV.HoverTick()
 		MV.tipOwner = nil
 		MV.tipKey = nil
 	end
+	if MV.RouteHover then MV.RouteHover(route) end
 end
 
 -- Diagnose zu /sqh hover: Maus über einem Gebiet der Minimap lassen und den Befehl eingeben (die Maus bleibt beim Tippen, wo sie ist)
@@ -5943,7 +6037,11 @@ function SexyQuestHelperAPI.QuestDistance(questId)
 			local w, h = C_Map.GetMapWorldSize(mapID)
 			if w and h and w > 0 and h > 0 then width, height = w, h end
 		end
-		return MV.Closest(QuestPoints(questId, Wanted(mapID, GetRealZoneText(), mapName), mapID), px, py, width, height)
+		local wanted = Wanted(mapID, GetRealZoneText(), mapName)
+		local spot = MV.Closest(QuestPoints(questId, wanted, mapID), px, py, width, height)
+		local route = MV.RouteDistance and MV.RouteDistance(questId, wanted, mapID, px, py, width, height)
+		if route and (not spot or route < spot) then return route end
+		return spot
 	end)
 	return ok and dist or nil
 end
