@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- World map: hover the walking route of a quest mob to see its name, the quests that need it and their progress; the route is highlighted.
+- "Quest actions" now also show a quest when you are near the walking route of one of its mobs, not only near its spawn points (also without the lines on the map).
 - Fix: with UnrealWorld the patrol path of a quest giver (hover its map icon) was never drawn.
 - Walking routes of quest mobs are drawn as lines on the world map (from QuestieDB, with the quest areas switched on; finished goals are left out). Redrawn only when something changes. `/sqh route <NPC ID>` shows the route of a mob without a quest (for checking), `/sqh route` switches it off.
 - Removed again: the walking routes of quest mobs on the world map (they did not show and made the map stutter).
