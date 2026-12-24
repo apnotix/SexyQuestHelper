@@ -3821,6 +3821,170 @@ function MV.OpenPoints(id, points)
 	return f
 end
 
+-- Laufwege der Quest-Monster als Linien auf der Weltkarte (wie Questie: eigene Fläche auf der Karte, weit oben; nur neu gezeichnet, wenn sich
+-- etwas ändert). Je Quest und Zone einmal aus QuestieDB gelesen; part = Nummer des Ziels, damit erledigte Ziele wegfallen.
+local routeCache, zoneRoutes = {}, nil
+local function QuestRoutes(id, wanted, mapID)
+	local c = routeCache[id]
+	if c and c.mapID == mapID then return c end
+	c = { mapID = mapID, parts = 0 }
+	pcall(function()
+		local obj, part = QuestDB.Get(id, "objectives") or {}, 0
+		local function npc(npcId)
+			local wp = NpcDB.Get(npcId, "waypoints")
+			if type(wp) ~= "table" then return end
+			for areaId, list in pairs(wp) do
+				if type(list) == "table" and AreaMatches(areaId, wanted) then
+					for _, path in ipairs(list) do
+						if type(path) == "table" and #path > 1 and #c < 6 then c[#c + 1] = { path = path, part = part, npc = npcId } end
+					end
+				end
+			end
+		end
+		for kind = 1, 5 do
+			for _, e in ipairs(kind ~= 4 and obj[kind] or {}) do
+				part = part + 1
+				if kind == 1 then npc(e[1])
+				elseif kind == 3 then
+					local drops = ItemDB.Get(e[1], "npcDrops") or {}
+					for i = 1, math.min(#drops, 40) do npc(drops[i]) end
+				elseif kind == 5 then
+					for _, n in ipairs(e[1] or {}) do npc(n) end
+				end
+			end
+		end
+		c.parts = part
+	end)
+	routeCache[id] = c
+	return c
+end
+
+-- Alle Laufwege der offenen Ziele in der eigenen Zone (1 s gemerkt, die Karte fragt oft)
+function MV.ZoneRoutes()
+	if MV.testRoute then return MV.testRoute end
+	if zoneRoutes and GetTime() - zoneRoutes.at < 1 then return zoneRoutes end
+	local out = { at = GetTime(), key = "" }
+	zoneRoutes = out
+	local mapID, mapName = ZoneMap()
+	if not (mapID and HasQuestieDB()) then return out end
+	out.mapID = mapID
+	local wanted, keys = Wanted(mapID, GetRealZoneText(), mapName), {}
+	for id in pairs(myLogIds) do
+		if not IsQuestHidden(id) and MV.InLog(id) and not MV.IsReady(id) then
+			local c = QuestRoutes(id, wanted, mapID)
+			local goals = myProgress[id] and myProgress[id].goals
+			for _, r in ipairs(c) do
+				local g = goals and #goals == c.parts and goals[r.part]
+				if not (g and (g.finished or ((g.need or 0) > 0 and (g.have or 0) >= g.need))) then
+					out[#out + 1] = r.path
+					keys[#keys + 1] = id .. ":" .. r.npc
+				end
+			end
+		end
+	end
+	table.sort(keys)
+	out.key = tostring(mapID) .. "," .. table.concat(keys, ",")
+	return out
+end
+
+-- /sqh route <NPC-ID>: den Laufweg eines Monsters ohne Quest und auf der Karte seiner Zone zeigen (zum Prüfen); ohne ID wieder aus.
+-- Ergebnis: Name des Monsters und Karte, nil ohne Laufweg
+function MV.TestRoute(npcId)
+	MV.testRoute, zoneRoutes = nil, nil
+	if not (npcId and HasQuestieDB()) then return nil end
+	local out = { key = "test" .. npcId }
+	for areaId, list in pairs(NpcDB.Get(npcId, "waypoints") or {}) do
+		local mapID = AreaToMap(areaId)
+		if mapID and type(list) == "table" then
+			out.mapID = mapID
+			for _, path in ipairs(list) do
+				if type(path) == "table" and #path > 1 then out[#out + 1] = path end
+			end
+			break
+		end
+	end
+	if #out == 0 then return nil end
+	MV.testRoute = out
+	local info = C_Map.GetMapInfo(out.mapID)
+	return NpcDB.Get(npcId, "name"), info and info.name or out.mapID
+end
+
+local routePool, routeSig, routeUsed = {}, nil, 0
+function MV.HideRoutes()
+	for i = 1, routeUsed do routePool[i]:Hide() end
+	routeUsed, routeSig = 0, nil
+end
+
+-- place(x, y in Prozent der Zone) -> Punkt auf der Kartenfläche von links oben (y nach unten negativ)
+function MV.DrawRoutes(canvas, routes, place, thick)
+	if not (routes and routes.mapID and #routes > 0) then MV.routeWhy = "keine Wege" return MV.HideRoutes() end
+	local ax, ay = place(0, 0)
+	local bx, by = place(100, 100)
+	if not (ax and bx) then MV.routeWhy = "Karte nicht umrechenbar: " .. tostring(ax) .. " / " .. tostring(bx) return MV.HideRoutes() end
+	MV.routeWhy = ("gezeichnet, Ecken %.0f %.0f bis %.0f %.0f"):format(ax, ay, bx, by)
+	local col = MV.AreaColor()
+	local sig = ("%s|%.0f %.0f %.0f %.0f|%.1f|%.2f %.2f %.2f"):format(routes.key, ax, ay, bx, by, thick, col[1], col[2], col[3])
+	if sig == routeSig then return end
+	MV.HideRoutes()
+	routeSig = sig
+	if not MV.routeLayer then MV.routeLayer = MV.FrameUnder(canvas) end
+	local layer = MV.routeLayer
+	if layer:GetParent() ~= canvas then layer:SetParent(canvas) end
+	layer:SetAllPoints(canvas)
+	layer:SetFrameLevel(2015)   -- wie Questie: über der Fläche von UnrealWorld und OpenMap
+	for _, path in ipairs(routes) do
+		local px, py, lx, ly
+		for i = 1, #path do
+			local c = path[i]
+			if not (c[1] and c[2] and c[1] >= 0) then
+				px, lx = nil, nil   -- Lücke in den Daten: nicht darüber hinweg verbinden
+			elseif not lx or i == #path or math.abs(c[1] - lx) + math.abs(c[2] - ly) >= 0.5 then
+				lx, ly = c[1], c[2]
+				local x, y = place(c[1], c[2])
+				if x and px and routeUsed < 1500 then
+					routeUsed = routeUsed + 1
+					local l = routePool[routeUsed]
+					if not l then l = layer:CreateLine(nil, "OVERLAY"); routePool[routeUsed] = l end
+					l:SetColorTexture(col[1], col[2], col[3], 0.9)
+					l:SetThickness(thick)
+					l:SetStartPoint("TOPLEFT", canvas, px, py)
+					l:SetEndPoint("TOPLEFT", canvas, x, y)
+					l:Show()
+				end
+				px, py = x, y
+			end
+		end
+	end
+end
+function MV.RouteCount() return #MV.ZoneRoutes(), routeUsed end
+-- /sqh route debug (bei offener Karte): alles, woran eine unsichtbare Linie liegen kann
+function MV.RouteDebug(say)
+	local r, map = MV.ZoneRoutes(), _G.WorldMapFrame
+	say(("Wege %d, Karte des Wegs %s, gezeigte Karte %s, offen %s"):format(#r, tostring(r.mapID), tostring(map and map.GetMapID and map:GetMapID()), tostring(map and map:IsShown() and true or false)))
+	say(("UnrealWorld aktiv %s (Aufrufe %d), OpenMap %s, worldArea %s, mapAreas %s"):format(tostring(MV.UWActive()), MV.uwStat and MV.uwStat.calls or 0,
+		tostring(_G.OpenMapAPI ~= nil), tostring(cfg.worldArea), tostring(cfg.mapAreas)))
+	local l, layer = routePool[1], MV.routeLayer
+	if routeUsed > 0 and l and layer then
+		local _, _, _, x, y = l:GetStartPoint()
+		local canvas = layer:GetParent()
+		say(("Linien %d, erste bei %.0f, %.0f auf Fläche %.0f x %.0f, Ebene %d, sichtbar %s, Stärke %.2f"):format(routeUsed, x or -1, y or -1, canvas:GetWidth(), canvas:GetHeight(),
+			layer:GetFrameLevel(), tostring(l:IsVisible() and true or false), l:GetThickness()))
+	else
+		say("Linien 0")
+	end
+	say(("Wegzeichner: %d Aufrufe, zuletzt: %s"):format(MV.routeCalls or 0, tostring(MV.routeWhy)))
+	local path, view = r[1], MV.routeView
+	if path then
+		local c = path[1]
+		say(("Weg 1: %d Punkte, erster %s %s"):format(#path, tostring(type(c) == "table" and c[1] or c), tostring(type(c) == "table" and c[2])))
+	end
+	if view and view.ToCanvas and r.mapID then
+		local x, y = MV.UWPoint(view, r.mapID, 50, 50)
+		say(("Kartenmitte bei %s %s, Fläche %s, Ansicht %s bis %s"):format(tostring(x), tostring(y), tostring(view.width), tostring(view.x0), tostring(view.x1)))
+	end
+	if MV.routeErr then say("Fehler: " .. MV.routeErr) end
+end
+
 -- Offene (nicht fertige, nicht ausgeblendete) Quests des Gebiets mit ihren Gebieten: { { id, areas }, ... }, dazu Karte, Spielerposition und Größe
 function MV.QuestAreaList()
 	local mapID, mapName = ZoneMap()
@@ -3892,6 +4056,22 @@ function MV.FrameUnder(parent)
 	return f
 end
 
+function MV.MapRoutes(map, canvas)
+	if not (cfg.worldArea and cfg.mapAreas ~= false and map:IsShown() and map.GetMapID) then return MV.HideRoutes() end
+	local routes, O = MV.ZoneRoutes(), OpenMapProjector()
+	local mapID = routes.mapID
+	if not (mapID and (O or map:GetMapID() == mapID)) then return MV.HideRoutes() end
+	local cw, ch = canvas:GetWidth(), canvas:GetHeight()
+	local ratio = canvas:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	MV.DrawRoutes(canvas, routes, function(xp, yp)
+		if not O then return xp / 100 * cw, -yp / 100 * ch end
+		local c, pos = C_Map.GetWorldPosFromMapPos(mapID, CreateVector2D(xp / 100, yp / 100))
+		if not c or not pos then return nil end
+		local ok, u, v = pcall(O.CanvasFromWorldPos, c, pos.x, pos.y)
+		if ok and type(u) == "number" and type(v) == "number" then return u * cw, -v * ch end
+	end, 2.4 / math.max(0.05, ratio))
+end
+
 function MV.UpdateMapAreas()
 	local map = _G.WorldMapFrame
 	local canvas = map and ((map.GetCanvas and map:GetCanvas()) or (map.ScrollContainer and map.ScrollContainer.Child))
@@ -3911,6 +4091,7 @@ function MV.UpdateMapAreas()
 		end
 		return
 	end
+	MV.MapRoutes(map, canvas)
 	if cfg.worldArea and cfg.mapAreas ~= false and map:IsShown() and map.GetMapID then   -- die Flächen gehören zum Gebiets-Schalter (Knopf im Titelband)
 		local O = OpenMapProjector()
 		local list, mapID, w, h = MV.QuestAreaList()
@@ -3983,6 +4164,7 @@ function MV.UWActive()
 	return ok and on and true or false
 end
 function MV.UWHide()
+	MV.HideRoutes()
 	for i = 1, #uwPolys do for _, t in ipairs(uwPolys[i]) do t:Hide() end end
 	MV.mapHits = nil
 end
@@ -4053,6 +4235,23 @@ function MV.UWDraw(view)
 	local ok, err = pcall(MV.UWDrawInner, view)
 	if not ok then st.err = tostring(err) end
 	if MV.Avail and MV.Avail.PatrolUW then pcall(MV.Avail.PatrolUW, view) end
+	local okR, errR = pcall(MV.UWRoutes, view)
+	MV.routeErr = not okR and tostring(errR) or nil
+end
+-- Zonenpunkt (Prozent) -> Punkt auf der Fläche von UnrealWorld (x nach rechts, y nach unten), nil außerhalb. Dessen ToCanvas will Kontinent
+-- und Weltkoordinaten in Yards (u = -weltY, v = -weltX), nicht Zonenkarte und Anteil.
+function MV.UWPoint(view, mapID, xp, yp)
+	local continent, pos = C_Map.GetWorldPosFromMapPos(mapID, CreateVector2D(xp / 100, yp / 100))
+	if continent and pos then return view.ToCanvas(continent, -pos.y, -pos.x) end
+end
+function MV.UWRoutes(view)
+	MV.routeCalls, MV.routeView = (MV.routeCalls or 0) + 1, view
+	if not (cfg.worldArea and cfg.mapAreas ~= false and view and view.canvas and view.ToCanvas) then return MV.HideRoutes() end
+	local routes = MV.ZoneRoutes()
+	MV.DrawRoutes(view.canvas, routes, function(xp, yp)
+		local x, y = MV.UWPoint(view, routes.mapID, xp, yp)
+		if x then return x, -y end
+	end, 2.5 * (view.px or 1))
 end
 -- Gebiete auf UnrealWorld als Kreise (HereBeDragons-Pins), wie Polestar seine Markierungen setzt: die Vielecke der eigenen Ebene kamen dort nicht
 -- an, HereBeDragons-Pins übernimmt UnrealWorld dagegen zuverlässig (so stehen auch die "!" der annehmbaren Quests). Ein Pin je Gebiet, ein
@@ -4704,7 +4903,7 @@ do
 		if not (h and h.paths and view and view.canvas and view.ToCanvas) then return AV.HideLines("uw") end
 		local layer = LineLayer("uw", view.canvas, (view.level or 1) + 5)
 		DrawLines("uw", layer, view.canvas, function(xp, yp, mapID)
-			local x, y = view.ToCanvas(mapID, xp / 100, yp / 100)
+			local x, y = MV.UWPoint(view, mapID, xp, yp)
 			if x then return x, -y end
 		end, 2 * (view.px or 1))
 	end
@@ -5302,6 +5501,7 @@ end
 function MV.HoverDebug()
 	local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
 	local list = MV.miniHits
+	say(("Laufwege in der Zone: %d, gezeichnete Linien: %d"):format(MV.RouteCount()))
 	say(("Gebiete: Minimap %d, Weltkarte %d; worldArea=%s, minimapAreas=%s, drehende Minimap=%s"):format(list and #list or 0, MV.mapHits and #MV.mapHits or 0,
 		tostring(cfg.worldArea), tostring(cfg.minimapAreas), tostring(GetCVar and GetCVar("rotateMinimap"))))
 	say("Minimap sichtbar: " .. tostring(Minimap:IsVisible()) .. ", Maus darüber: " .. tostring(Minimap:IsMouseOver()))
@@ -7984,6 +8184,22 @@ SlashCmdList["SEXYQUESTHELPER"] = function(arg)
 				end
 			end
 		end
+		return
+	end
+	local routeArg = arg:match("^route%s*(.*)$")
+	if routeArg then
+		local say = function(t) print("|cffe8c26aSexyQuestHelper|r " .. t) end
+		if routeArg == "debug" then
+			local ok, err = pcall(MV.RouteDebug, say)
+			if not ok then say("Fehler: " .. tostring(err)) end
+			return
+		end
+		local id = tonumber(routeArg)
+		local name, zone = MV.TestRoute(id)
+		if name then say(T("Laufweg von %s: Karte %s öffnen. /sqh route schaltet ihn wieder aus.", "Route of %s: open the map of %s. /sqh route switches it off."):format(tostring(name), tostring(zone)))
+		elseif id then say(T("Kein Laufweg für diese ID bekannt.", "No route known for this ID."))
+		else say(T("Test-Laufweg aus. Aufruf: /sqh route <NPC-ID>", "Test route off. Usage: /sqh route <NPC ID>")) end
+		MV.InvalidateAreas()
 		return
 	end
 	if arg == "uw" then

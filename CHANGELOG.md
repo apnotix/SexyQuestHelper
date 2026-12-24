@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Fix: with UnrealWorld the patrol path of a quest giver (hover its map icon) was never drawn.
+- Walking routes of quest mobs are drawn as lines on the world map (from QuestieDB, with the quest areas switched on; finished goals are left out). Redrawn only when something changes. `/sqh route <NPC ID>` shows the route of a mob without a quest (for checking), `/sqh route` switches it off.
 - Removed again: the walking routes of quest mobs on the world map (they did not show and made the map stutter).
 - New key binding "Tracked mob: target and ping" (Options > Key Bindings > AddOns > SexyQuestHelper): targets, marks and pings the last reported tracked mob. It also works in combat for mobs tracked before the fight (the other tracked mobs as far as the macro length allows). Needs a full restart of the game (key bindings file).
 - New: track a mob in Quest actions: Alt+click its entry (a star marks it; again to stop). On a collapsed entry ("+N") all mobs of the quest are tracked. When a tracked mob shows up nearby (nameplate, target or mouseover), a card in the look of "Interrupt now" appears (red glow, big name, quest, counter and progress bar), with sound. Click the card to target, mark and ping the mob, like its entry in Quest actions (out of combat only). It disappears after 15 seconds (adjustable, 0 = stays), when the mob is dead, when no open quest needs it any more, when you stop tracking it or right click the card (duration, position, sound and channel under "Tracking alert" in /sem). Needs a full restart of the game (new file).
