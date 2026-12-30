@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- Fix: the item tooltip listed quests with the same name in the same area twice (e.g. "Minion's Scourgestones").
+- Quest items: Deadwood Tribal Beads (repeatable "Beads for Brerufa", missing in QuestieDB) carry the "!" in your bags instead of the red glow, and their tooltip shows the quest and your count.
+- Quest items (moved here from SexyLoot). Needs a full restart of the game (new file). Settings on the page "Quest items".
+  - Bags: a yellow "!" marks the items a quest in your log needs (default bags, Baganator and Daylight UI bags). Can be turned off.
+  - Bags: quest items whose quests are done, or that have no quest at all, glow red (needs QuestieDB). Items that a quest still wants, now or later, never glow. Can be turned off.
+  - Item tooltips have their own "SexyQuestHelper" section with the quests for an item, grouped by zone (needs QuestieDB): in your log with progress, started by the item, needed later, rewarding it, or done.
+- Fix: "Quest actions" measure the range to the walking route itself, not only to its waypoints: between two far apart points a quest was missing even when you stood on the line.
 - World map: hover the walking route of a quest mob to see its name, the quests that need it and their progress; the route is highlighted.
 - "Quest actions" now also show a quest when you are near the walking route of one of its mobs, not only near its spawn points (also without the lines on the map).
 - Fix: with UnrealWorld the patrol path of a quest giver (hover its map icon) was never drawn.

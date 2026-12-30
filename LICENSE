@@ -1,0 +1,19 @@
+All Rights Reserved
+
+Copyright (c) 2026 apnotix
+
+SexyQuestHelper and its source code are protected by copyright.
+
+You may:
+- install and use the addon in World of Warcraft,
+- read the source code for your own information,
+- write your own addon that uses SexyQuestHelper as a separately installed dependency
+  through its public functions.
+
+Without prior written permission you may not copy, modify, redistribute,
+re-upload, sell or sublicense the addon or parts of its code, or port or
+rewrite them into another project. This also applies when the work is done with
+the help of AI tools.
+
+Third-party libraries (lib/ or libs/), fonts and other third-party assets are not
+covered by this notice; they remain under their own licenses.

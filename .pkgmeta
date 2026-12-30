@@ -8,6 +8,7 @@ manual-changelog:
   markup-type: markdown
 
 ignore:
+  - CLAUDE.md
   - .github
   - curseforge
   - README.md
