@@ -7,7 +7,7 @@
 ## X-Curse-Project-ID: 1791780
 ## IconTexture: Interface\AddOns\SexyQuestHelper\icon.tga
 ## DefaultState: Enabled
-## OptionalDeps: QuestieDB
+## OptionalDeps: QuestieDB, Baganator, DaylightUI_Bags
 ## Dependencies: SexyEditMode
 ## Group: SexyEditMode
 ## SavedVariables: SexyQuestHelperDB
@@ -31,6 +31,7 @@ PingArrow.lua
 BossDisplays.lua
 FollowAlert.lua
 QuestTargets.lua
+QuestItems.lua
 Minimap.lua
 News.lua
 Samples.lua
